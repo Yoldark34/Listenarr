@@ -689,6 +689,60 @@ public sealed class FileRegistrationRecoveryServiceTests : BaseTests
             StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task RetryAsync_NeedsAttentionPublicationWhoseFilesAreGone_CanBeSettledAndStopsBlockingItsRoot()
+    {
+        // A manual import published a move, never registered it (no owner), and the
+        // journal was later parked in NeedsAttention. The book was then deleted with its
+        // folder and the source left the drop folder: nothing the journal protects
+        // remains on disk, yet it blocks every root-folder change of the drop folder.
+        var root = FileService.GetTempDirectory("registration-needs-attention-gone");
+        var dropFolder = Path.Join(root, "drop");
+        Directory.CreateDirectory(dropFolder);
+        var source = Path.Join(dropFolder, "Author - Book", "book.mp3");
+        var destination = Path.Join(root, "library", "Author", "Book", "book.mp3");
+        var options = new DbContextOptionsBuilder<ListenArrDbContext>()
+            .UseSqlite($"Data Source={Path.Join(root, "needs-attention.db")};Pooling=False")
+            .Options;
+        var factory = new TestDbContextFactory(options);
+        var operationId = Guid.NewGuid();
+        await using (var setup = await factory.CreateDbContextAsync())
+        {
+            await setup.Database.EnsureCreatedAsync();
+            setup.FileMutationJournals.Add(new FileMutationJournal
+            {
+                OperationId = operationId,
+                ProtocolVersion = FileMutationProtocol.OperationEvidence,
+                Action = FileAction.Move,
+                SourcePath = source,
+                DestinationPath = destination,
+                SourceLength = 5,
+                SourceSha256 = Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData("audio"u8.ToArray())),
+                State = FileMutationJournalState.NeedsAttention,
+                Error = "The verified registration destination changed physical generation or content."
+            });
+            await setup.SaveChangesAsync();
+        }
+        var recovery = new FileRegistrationRecoveryService(factory,
+            new FileMover(NullLogger<FileMover>.Instance, dbContextFactory: factory,
+                timeProvider: TimeProvider.System),
+            TimeProvider.System, NullLogger<FileRegistrationRecoveryService>.Instance);
+        var probe = new FileRegistrationRecoveryProbe(factory);
+        var semantics = FileSystemPathSemantics.CurrentHostDefault;
+        Assert.NotEmpty(await probe.GetBlockingBoundaryAsync(dropFolder, semantics));
+
+        var status = await recovery.RetryAsync(operationId);
+
+        Assert.False(File.Exists(source));
+        Assert.False(File.Exists(destination));
+        Assert.True(
+            status.Disposition == FileRegistrationRecoveryDisposition.Cleared || status.CanAbandon,
+            $"An operator has no way to settle the publication: disposition {status.Disposition}, "
+            + $"canRetry {status.CanRetry}, canAbandon {status.CanAbandon}.");
+        Assert.Empty(await probe.GetBlockingBoundaryAsync(dropFolder, semantics));
+    }
+
     [WindowsFact]
     public async Task ReconcileAsync_AnonymousVerifiedMoveWithoutDurableOwner_PreservesTargetAndMarksNeedsAttention()
     {
