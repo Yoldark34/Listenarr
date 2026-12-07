@@ -745,6 +745,50 @@ public sealed class RootFolderStorageHealthResolverTests : BaseTests
         identityResolver.VerifyNoOtherCalls();
     }
 
+    [LinuxFact]
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    public async Task ResolveAsync_AutoRootResolvedSensitive_StaysUsableOnceEmptied()
+    {
+        // ZFS (like FUSE, 9P, SMB, NFS) does not report case-insensitive lookup through
+        // FS_CASEFOLD_FL, so Auto falls back to probing an entry already in the root.
+        // Importing every book out of such a root leaves it empty: the probe then has
+        // nothing to look at, although the root already resolved as Sensitive.
+        const long ZfsSuperMagic = 0x2fc12fc1L;
+        var path = FileService.GetTempDirectory("root-storage-auto-emptied");
+        var book = Path.Join(path, "Some Author - Some Book");
+        Directory.CreateDirectory(book);
+        var root = BuildRoot(path, identity: null);
+        root.CaseSensitivityMode = FileSystemCaseSensitivityMode.Auto;
+        var identityResolver = new Mock<IDirectoryObjectIdentityResolver>(MockBehavior.Strict);
+        identityResolver
+            .Setup(resolver => resolver.ResolveAsync(path, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DirectoryObjectIdentityResolution(
+                ManagedDirectoryIdentity.CurrentVersion,
+                "observed",
+                null));
+        var semanticsResolver = new FileSystemSemanticsResolver(
+            _ => new FileSystemSemanticsResolver.LinuxFilesystemFlagsProbe(
+                Success: true,
+                Flags: 0,
+                ErrorCode: 0,
+                FileSystemType: ZfsSuperMagic));
+        var resolver = new RootFolderStorageHealthResolver(
+            identityResolver.Object,
+            semanticsResolver,
+            readOnlyFileSystemProbe: _ => false);
+
+        var whileOccupied = await resolver.ResolveAsync(root);
+        Directory.Delete(book);
+        var onceEmptied = await resolver.ResolveAsync(root);
+
+        Assert.Equal(FileSystemCaseSensitivity.Sensitive, root.ResolvedCaseSensitivity);
+        Assert.Equal(RootFolderStorageState.Healthy, whileOccupied.State);
+        Assert.Equal(RootFolderStorageReason.None, onceEmptied.Reason);
+        Assert.Equal(RootFolderStorageState.Healthy, onceEmptied.State);
+        Assert.True(onceEmptied.CanScanFilesystem);
+        Assert.True(onceEmptied.CanPublishAdditively);
+    }
+
     private static RootFolder BuildRoot(string path, string? identity)
     {
         var hostSemantics = FileSystemPathSemantics.CurrentHostDefault;
