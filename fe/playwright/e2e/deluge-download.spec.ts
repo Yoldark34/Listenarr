@@ -55,6 +55,112 @@ function audio() {
   return bytes
 }
 
+type DelugeRpc = <T>(method: string, params?: unknown[]) => Promise<T>
+
+// Deluge's JSON-RPC API, called from inside its container.
+function delugeRpc(name: string): DelugeRpc {
+  return async <T>(method: string, params: unknown[] = []): Promise<T> => {
+    const { stdout } = await docker(
+      'exec',
+      name,
+      'curl',
+      '--fail',
+      '--silent',
+      '--show-error',
+      '--max-time',
+      '5',
+      '--cookie',
+      '/tmp/e2e-cookies',
+      '--cookie-jar',
+      '/tmp/e2e-cookies',
+      '--header',
+      'Content-Type: application/json',
+      '--data',
+      JSON.stringify({ method, params, id: 1 }),
+      'http://127.0.0.1:8112/json',
+    )
+    const response = JSON.parse(stdout) as { result: T; error: unknown }
+    if (response.error) throw new Error(`${method}: ${JSON.stringify(response.error)}`)
+    return response.result
+  }
+}
+
+// Signs in to the web UI and connects it to its local daemon.
+async function connectDeluge(rpc: DelugeRpc) {
+  await expect
+    .poll(
+      async () => {
+        try {
+          return await rpc<boolean>('auth.login', ['deluge'])
+        } catch {
+          return false
+        }
+      },
+      { timeout: 45_000 },
+    )
+    .toBe(true)
+  const hosts = await rpc<[string, string, number, string][]>('web.get_hosts')
+  if (!hosts[0]) throw new Error('Deluge has no configured local daemon.')
+  await expect
+    .poll(
+      async () => {
+        try {
+          await rpc('web.connect', [hosts[0]![0]])
+          return await rpc<boolean>('web.connected')
+        } catch {
+          return false
+        }
+      },
+      { timeout: 45_000 },
+    )
+    .toBe(true)
+}
+
+// A torrent's label, read the way the post-import label assertion reads it.
+async function torrentLabel(rpc: DelugeRpc, id: string) {
+  const snapshot = await rpc<{ torrents: Record<string, { label: string }> }>('web.update_ui', [
+    ['label'],
+    { id: [id] },
+  ])
+  return snapshot.torrents[id]?.label
+}
+
+test('reads a torrent label right after Listenarr changes it', async () => {
+  // MarkItemAsImportedAsync relabels a torrent that the download monitor has just listed through
+  // web.update_ui. Deluge's web UI answers web.update_ui from a status cache kept 1.5 s
+  // (deluge/ui/sessionproxy.py), so the label must be read in a way that sees the change at once.
+  test.setTimeout(120_000)
+  const name = `${process.env.LISTENARR_E2E_CONTAINER ?? 'listenarr-e2e'}-deluge-label`
+  try {
+    await docker('image', 'inspect', image)
+  } catch {
+    await docker('pull', image)
+  }
+  await docker('run', '--detach', '--name', name, image)
+  try {
+    const rpc = delugeRpc(name)
+    await connectDeluge(rpc)
+    await rpc('core.enable_plugin', ['Label'])
+    await rpc('label.add', ['listenarr'])
+    await rpc('label.add', ['listenarr-imported'])
+    const id = await rpc<string>('core.add_torrent_file', [
+      'label.torrent',
+      torrent(audio()).toString('base64'),
+      { add_paused: true },
+    ])
+    await rpc('label.set_torrent', [id, 'listenarr'])
+    // The download monitor's listing: the label is now in the web UI's cache.
+    expect(await torrentLabel(rpc, id)).toBe('listenarr')
+
+    // What MarkItemAsImportedAsync sends once the import is done.
+    await rpc('label.set_torrent', [id, 'listenarr-imported'])
+
+    expect(await torrentLabel(rpc, id)).toBe('listenarr-imported')
+  } finally {
+    await docker('rm', '--force', '--volumes', name)
+  }
+})
+
 for (const mapped of [false, true]) {
   test(`Deluge imports a real torrent and retains its source${mapped ? ' after paused submission with remote path mapping and a post-import label' : ''}`, async ({
     listenarr,
@@ -94,57 +200,8 @@ for (const mapped of [false, true]) {
     )
     let lastSnapshot: unknown
     try {
-      const rpc = async <T>(method: string, params: unknown[] = []): Promise<T> => {
-        const { stdout } = await docker(
-          'exec',
-          name,
-          'curl',
-          '--fail',
-          '--silent',
-          '--show-error',
-          '--max-time',
-          '5',
-          '--cookie',
-          '/tmp/e2e-cookies',
-          '--cookie-jar',
-          '/tmp/e2e-cookies',
-          '--header',
-          'Content-Type: application/json',
-          '--data',
-          JSON.stringify({ method, params, id: 1 }),
-          'http://127.0.0.1:8112/json',
-        )
-        const response = JSON.parse(stdout) as { result: T; error: unknown }
-        if (response.error) throw new Error(`${method}: ${JSON.stringify(response.error)}`)
-        return response.result
-      }
-      await expect
-        .poll(
-          async () => {
-            try {
-              return await rpc<boolean>('auth.login', ['deluge'])
-            } catch {
-              return false
-            }
-          },
-          { timeout: 45_000 },
-        )
-        .toBe(true)
-      const hosts = await rpc<[string, string, number, string][]>('web.get_hosts')
-      if (!hosts[0]) throw new Error('Deluge has no configured local daemon.')
-      await expect
-        .poll(
-          async () => {
-            try {
-              await rpc('web.connect', [hosts[0]![0]])
-              return await rpc<boolean>('web.connected')
-            } catch {
-              return false
-            }
-          },
-          { timeout: 45_000 },
-        )
-        .toBe(true)
+      const rpc = delugeRpc(name)
+      await connectDeluge(rpc)
       await rpc('core.set_config', [
         { dht: false, lsd: false, upnp: false, natpmp: false, utpex: false },
       ])
