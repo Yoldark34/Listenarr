@@ -327,6 +327,30 @@ test.describe('Library Import scan tasks (API-stubbed)', () => {
       await api.wait('cancelLibraryImportScan-elsewhere')
     })
 
+    // The other browser's scan starts while this page is open (its event reaches the page live), then this
+    // page's Scan joins it and Cancel Scan asks
+    test('asks before canceling a scan that started while the page was open', async ({
+      page,
+      api,
+    }) => {
+      await openLibraryImport(page, api)
+      await api.stubLibraryImportScanJob(incoming.id, 'elsewhere', {
+        startedElsewhere: true,
+      })
+      await expect(page.getByText('Another browser is scanning').first()).toBeVisible(jobEnd)
+      await expect(cancelScanButton(page)).toBeDisabled()
+
+      await page.getByTestId('scan-button').click()
+      await api.wait('startLibraryImportScan-elsewhere')
+      await expect(cancelScanButton(page)).toBeEnabled()
+      await cancelScanButton(page).click()
+
+      await expect(cancelJoinedModal(page)).toContainText('started from another browser')
+      await cancelJoinedModal(page).getByRole('button', { name: 'Cancel the scan' }).click()
+      await api.wait('cancelLibraryImportScan-elsewhere')
+      await expect(scanError(page)).toContainText('You canceled this scan')
+    })
+
     // Canceling it stops it for the browser that started it too: asked first
     test('asks before canceling it', async ({ page, api }) => {
       await joinScanElsewhere(page, api)

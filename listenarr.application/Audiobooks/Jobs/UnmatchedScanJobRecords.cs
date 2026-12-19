@@ -28,7 +28,9 @@ namespace Listenarr.Application.Audiobooks.Jobs
         // What the job it stands for told about who acted and its latest sent event; none for an id
         // recorded before its start
         UnmatchedScanActors? Actors = null,
-        JobEventId? LatestEventId = null);
+        JobEventId? LatestEventId = null,
+        // How the job ended, for a record made by a Replaced or Expired drop
+        UnmatchedScanEnd? End = null);
 
     // The records of the ids the server holds no job for, oldest first. Not thread-safe: the queue
     // guards it with its _enqueueGate (a cancel or a start checks and records in one step with the job)

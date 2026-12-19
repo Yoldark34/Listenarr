@@ -113,4 +113,49 @@ test.describe('Library Import scans the server dropped, found at the page round 
       /this scan was replaced by a more recent scan of the same folder/,
     )
   })
+
+  // The replaced scan keeps its own end: a canceled one stays canceled, at the time it was canceled
+  test('shows a canceled scan the server replaced as canceled, not as finished', async ({
+    page,
+    api,
+  }) => {
+    await page.clock.install()
+    const scan = await api.stubLibraryImportScanJob(incoming.id, 'scan-a')
+    await openLibraryImport(page, api)
+    await startScan(page, api, 'scan-a')
+    scan.cancel()
+    await expect(page.getByTestId('scan-error')).toContainText('Scan canceled')
+    await api.gotoSynced(page, '/jobs')
+    const row = page.getByTestId('job-row').filter({ hasText: 'Scan root dir: /incoming' })
+    await expect(row).toContainText('Scan of Incoming canceled')
+
+    scan.replace('another-browser-scan')
+
+    await expect(row.getByTestId('job-action')).toBeDisabled()
+    await expect(row).toContainText('Scan of Incoming canceled')
+    await expect(row).toContainText('canceled from another browser')
+    await expect(row).not.toContainText('finished')
+  })
+
+  // The tab saw the scan run, never its end (it was canceled with nobody told): the drop's event says it
+  test('shows a scan replaced before this tab saw it end as canceled, from the end the event carries', async ({
+    page,
+    api,
+  }) => {
+    await page.clock.install()
+    const scan = await api.stubLibraryImportScanJob(incoming.id, 'scan-a')
+    await openLibraryImport(page, api)
+    await startScan(page, api, 'scan-a')
+    await api.gotoSynced(page, '/jobs')
+    const row = page.getByTestId('job-row').filter({ hasText: 'Scan root dir: /incoming' })
+    await expect(row).toContainText('Scanning Incoming')
+
+    scan.cancelUnseen()
+    scan.replace('another-browser-scan')
+
+    await expect(row.getByTestId('job-action')).toBeDisabled()
+    await expect(row).toContainText('Scan of Incoming canceled')
+    await expect(row).toContainText('canceled from another browser')
+    await expect(row).not.toContainText('finished')
+  })
 })

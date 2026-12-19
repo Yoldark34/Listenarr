@@ -17,6 +17,7 @@
  */
 import type { ApiReply, LibraryImportUnmatchedFile, RecordedRequest } from './api-stubs.js'
 import {
+  cancelScanUnseen,
   DEFAULT_FAILURE_REASON,
   ELSEWHERE,
   ELSEWHERE_BLOCKER,
@@ -36,6 +37,7 @@ import {
   type LibraryImportScanJobOptions,
   type Note,
   type Scan,
+  replaceScan,
 } from './job-event-server-model.js'
 
 export type {
@@ -181,9 +183,8 @@ export class JobEventServer {
         }
         void change(() => Object.assign(scan, { status: 'Canceled' }), tab, 'complete')
       },
-      finishUnseen: (items) => {
-        scan.unseenEnd = { items }
-      },
+      cancelUnseen: () => cancelScanUnseen(scan),
+      finishUnseen: (items) => void Object.assign(scan, { unseenEnd: { items } }),
       run: () => {
         void change(
           () =>
@@ -197,7 +198,7 @@ export class JobEventServer {
         )
       },
       replace: (replacedBy) => {
-        void change(() => Object.assign(scan, { status: 'Replaced', replacedBy }), null, 'changed')
+        void change(() => replaceScan(scan, replacedBy), null, 'changed')
       },
       expire: () => {
         void change(() => Object.assign(scan, { status: 'Expired' }), null, 'changed')
@@ -227,8 +228,7 @@ export class JobEventServer {
       if (other === scan || other.rootFolderId !== scan.rootFolderId || !other.held) continue
       if (other.options.startedElsewhere) continue
       if (['Completed', 'Failed', 'Canceled'].includes(other.status)) {
-        other.status = 'Replaced'
-        other.replacedBy = scan.id
+        replaceScan(other, scan.id)
         void this.emit(other, null, 'changed')
       }
     }

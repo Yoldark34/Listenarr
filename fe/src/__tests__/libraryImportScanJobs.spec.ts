@@ -107,6 +107,89 @@ describe('the scans of a tab, from the server events', () => {
     expect(t.jobs.jobOf('scan-b')).toMatchObject({ status: 'expired' })
   })
 
+  describe('a scan that is replaced keeps how it ended', () => {
+    const replaceEvent = (extra: Record<string, unknown> = {}) =>
+      event(10, { status: 'Replaced', replacedBy: 'scan-z', ...extra })
+
+    it.each([
+      ['Canceled', 'canceled', null],
+      ['Completed', 'done', 2],
+    ] as const)(
+      'a scan the tab knew %s: its outcome, its own end time and its count',
+      async (serverStatus, outcome, count) => {
+        const t = setUp()
+        t.answers.query.set('list', () => ({
+          jobs: [listed('scan-a', { status: serverStatus, itemCount: count, lastChangeBy: other })],
+          latestEventId: `${BOOT}-4`,
+          bootTimestamp: BOOT,
+          eventReplayLimit: 300,
+        }))
+        await t.jobs.resync()
+
+        t.jobs.applyEvent(replaceEvent())
+
+        expect(t.jobs.jobOf('scan-a')).toMatchObject({
+          status: 'replaced',
+          endedAs: outcome,
+          finishedAt: '2026-12-14T09:05:00Z',
+          itemCount: count,
+          lastChangeBy: other,
+        })
+      },
+    )
+
+    it('a scan the tab never saw end: the end the event carries, with its explicit nulls', () => {
+      const t = setUp()
+      t.jobs.applyEvent(queued(0))
+      t.jobs.applyEvent(event(1, { status: 'Processing', rootFolderPath: '/incoming' }))
+
+      t.jobs.applyEvent(
+        replaceEvent({
+          ended: {
+            status: 'Failed',
+            completedAt: '2026-12-14T09:07:00Z',
+            count: null,
+            warningCount: null,
+            errorReason: 'folder-unavailable',
+            lastChangeBy: ownOtherTab,
+          },
+        }),
+      )
+
+      expect(t.jobs.jobOf('scan-a')).toMatchObject({
+        lastChangeBy: ownOtherTab,
+        status: 'replaced',
+        endedAs: 'failed',
+        finishedAt: '2026-12-14T09:07:00Z',
+        errorReason: 'folder-unavailable',
+      })
+    })
+
+    it('a scan the tab saw end: what the tab saw stands over the event', () => {
+      const t = setUp()
+      t.jobs.applyEvent(queued(0))
+      t.jobs.applyEvent(event(1, { status: 'Completed', count: 3, warningCount: 1 }))
+
+      t.jobs.applyEvent(
+        replaceEvent({
+          ended: {
+            status: 'Completed',
+            completedAt: '2026-12-14T10:30:00Z',
+            count: 3,
+            warningCount: 1,
+            errorReason: null,
+          },
+        }),
+      )
+
+      expect(t.jobs.jobOf('scan-a')).toMatchObject({
+        endedAs: 'done',
+        itemCount: 3,
+        warningCount: 1,
+      })
+    })
+  })
+
   it('applies an event only when it is newer than the last one applied to that scan', () => {
     const t = setUp()
     t.jobs.applyEvent(queued(5))

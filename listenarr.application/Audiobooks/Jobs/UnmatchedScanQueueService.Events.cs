@@ -153,6 +153,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
             if (change.ReplacedBy is { } replacedBy) payload["replacedBy"] = replacedBy;
             if (change.RootFolderPath is { } rootFolderPath) payload["rootFolderPath"] = rootFolderPath;
             if (change.StartedAt is { } startedAt) payload["startedAt"] = startedAt;
+            if (change.End is { } end) payload["ended"] = end;
             if (change.BlockedBy is { } blockedBy)
                 payload["blockedBy"] = new { rootFolderPath = blockedBy.RootFolderPath, startedAt = blockedBy.StartedAt };
             return payload;

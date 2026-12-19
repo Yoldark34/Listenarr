@@ -61,6 +61,8 @@ export type LibraryImportScanJob = {
   finishUnseen: (items: LibraryImportUnmatchedFile[]) => void
   /** A queued job's turn came: it runs. */
   run: () => void
+  /** Canceled by another browser, with no event sent: the pages learn it from what drops the scan. */
+  cancelUnseen: () => void
   /** A newer scan of the folder completed: the server no longer holds this job, and says which replaced it. */
   replace: (replacedBy: string) => void
   /** The hour the server keeps an ended job passed: it no longer holds it. */
@@ -110,11 +112,36 @@ export type Scan = {
   /** The job ahead ended and nobody had answered the wait: the server started the scan by itself. */
   settledAutomatically?: boolean
   lastChangeBy: Actor | null
+  /** How it ended, once the server dropped it as replaced: what its event carries as `ended`. */
+  ended?: Record<string, unknown>
   eventId: string | null
   // Completed on the server with nobody told: its events say it runs until a page asks
   unseenEnd?: { items: LibraryImportUnmatchedFile[] }
   held: boolean
   options: LibraryImportScanJobOptions
+}
+
+/** The server drops an ended scan as replaced: its event carries how the scan ended, and none who changed it. */
+export function replaceScan(scan: Scan, replacedBy: string) {
+  const completed = scan.status === 'Completed'
+  scan.ended = {
+    status: scan.status,
+    completedAt: scan.completedAt ?? null,
+    count: completed ? scan.items.length : null,
+    warningCount: completed ? (scan.warnings?.length ?? 0) : null,
+    errorReason: scan.status === 'Failed' ? (scan.errorReason ?? DEFAULT_FAILURE_REASON) : null,
+    lastChangeBy: scan.lastChangeBy,
+  }
+  Object.assign(scan, { status: 'Replaced', replacedBy })
+}
+
+/** Canceled by another browser at a known time, with no event sent. */
+export function cancelScanUnseen(scan: Scan) {
+  Object.assign(scan, {
+    status: 'Canceled',
+    completedAt: '2026-01-01T09:05:00Z',
+    lastChangeBy: ELSEWHERE,
+  })
 }
 
 export const ELSEWHERE: Actor = { browserId: 'browser-elsewhere', sessionId: 'tab-elsewhere' }
@@ -140,14 +167,13 @@ export const unreachableReply: ApiReply = {
 
 // The event the server sends for a scan's current state
 export function jobEventEnvelope(scan: Scan, triggeredBy: Actor | null, rootFolderPath: string) {
-  const ended = !isActive(scan.status)
   return {
     jobType: JOB_TYPE,
     jobExternalId: scan.id,
     eventId: scan.eventId,
     triggeredBy,
     origin: scan.origin,
-    lastChangeBy: scan.lastChangeBy,
+    lastChangeBy: scan.ended ? null : scan.lastChangeBy,
     payload: {
       status: scan.status,
       rootFolderPath: rootFolderPath,
@@ -162,7 +188,7 @@ export function jobEventEnvelope(scan: Scan, triggeredBy: Actor | null, rootFold
       settledAutomatically: scan.settledAutomatically ?? false,
       joinedBy: scan.joinedBy,
       acknowledgedBy: scan.acknowledgedBy,
-      ended,
+      ...(scan.ended ? { ended: scan.ended } : {}),
     },
   }
 }

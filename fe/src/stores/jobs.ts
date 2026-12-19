@@ -187,6 +187,8 @@ export const useJobsStore = defineStore('jobs', () => {
     const unmatchedBooks =
       scan.itemCount === 1 ? '1 unmatched book' : `${scan.itemCount ?? 0} unmatched books`
     const origin = scanOrigin(scan)
+    // A replaced or expired scan still ended the way it did
+    const outcome = scan.endedAs ?? scan.status
     // Waits for the user: it queued behind another job, nobody answered, and this browser started it
     // (a scan another browser started waits for nobody here)
     const waiting =
@@ -213,14 +215,14 @@ export const useJobsStore = defineStore('jobs', () => {
               message: `Library Import · started at ${startedAt}`,
               icon: 'ph ph-folder-open',
             }
-          : scan.status === 'failed'
+          : outcome === 'failed'
             ? {
                 status: 'failed' as const,
                 title: `Scan of ${folderName} failed`,
                 message: scan.error || describeScanFailure(scan).description,
                 icon: 'ph ph-warning',
               }
-            : scan.status === 'canceled'
+            : outcome === 'canceled'
               ? {
                   status: 'canceled' as const,
                   title: `Scan of ${folderName} canceled`,
@@ -252,7 +254,7 @@ export const useJobsStore = defineStore('jobs', () => {
             : resultsLost
               ? RESULTS_GONE_REASON
               : undefined
-    const canceledBy = scan.status === 'canceled' ? canceledFrom(scan.lastChangeBy, own()) : null
+    const canceledBy = outcome === 'canceled' ? canceledFrom(scan.lastChangeBy, own()) : null
     return {
       id: libraryImportScanJobEntryId(scan.jobExternalId),
       kind: 'library-import-scan',

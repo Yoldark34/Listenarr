@@ -99,16 +99,33 @@ namespace Listenarr.Application.Audiobooks.Jobs
                 var announceDrop = record.Status is UnmatchedScanStatus.Replaced or UnmatchedScanStatus.Expired;
                 lock (unmatchedScanJob)
                 {
+                    // What it became is announced with how it ended: the drop replaces its state, and a page
+                    // that never saw the end has no other place to learn it from
+                    var end = announceDrop ? EndOf(unmatchedScanJob) : null;
                     if (announceDrop)
                         AnnounceChange(
                             unmatchedScanJob,
-                            new UnmatchedScanJobChange(unmatchedScanJob.JobExternalId, record.Status, record.ReplacedBy),
+                            new UnmatchedScanJobChange(unmatchedScanJob.JobExternalId, record.Status, record.ReplacedBy, End: end),
                             null);
-                    record = record with { Actors = unmatchedScanJob.ActorsLocked(), LatestEventId = unmatchedScanJob.LatestEventId };
+                    record = record with { Actors = unmatchedScanJob.ActorsLocked(), LatestEventId = unmatchedScanJob.LatestEventId, End = end };
                 }
 
                 _records.Add(unmatchedScanJob.JobExternalId, record);
             }
+        }
+
+        // How an ended job ended, as its end event told it. Called under the job's lock
+        private static UnmatchedScanEnd EndOf(UnmatchedScanJob unmatchedScanJob)
+        {
+            var completed = unmatchedScanJob.Status == UnmatchedScanStatus.Completed;
+            return new UnmatchedScanEnd(
+                unmatchedScanJob.Status,
+                unmatchedScanJob.CompletedAt,
+                completed ? unmatchedScanJob.Results?.Count ?? 0 : null,
+                completed ? unmatchedScanJob.Warnings.Count : null,
+                unmatchedScanJob.Status == UnmatchedScanStatus.Failed ? unmatchedScanJob.ErrorReason : null,
+                // Read before the drop's own event, which is the server's and so resets who changed it last
+                unmatchedScanJob.LastChangeBy);
         }
 
         private bool TryResolve(Guid jobExternalId, out UnmatchedScanJob? unmatchedScanJob)

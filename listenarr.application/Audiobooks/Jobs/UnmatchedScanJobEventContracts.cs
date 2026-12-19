@@ -200,6 +200,9 @@ namespace Listenarr.Application.Audiobooks.Jobs
 
         [JsonPropertyName("replacedBy")]
         public Guid? ReplacedBy { get; init; }
+
+        [JsonPropertyName("ended")]
+        public UnmatchedScanEnd? Ended { get; init; }
     }
 
     // A scan's status and results; none, with what became of it, for a scan the server no longer holds

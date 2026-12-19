@@ -247,6 +247,22 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
         }
 
         [Fact]
+        public async Task Status_AReplacedScan_SaysHowItEnded()
+        {
+            var harness = new Harness();
+            var older = Guid.NewGuid();
+            await harness.Handler.StartAsync(ImportFolderId, older, FirstTab, default);
+            harness.Handler.Cancel(older, SecondTab);
+            await harness.Handler.StartAsync(ImportFolderId, Guid.NewGuid(), OtherBrowser, default);
+
+            var remembered = Success<UnmatchedScanStatusResponse>(harness.Handler.Status(older));
+
+            Assert.Equal(UnmatchedScanStatus.Replaced, remembered.Status);
+            Assert.Equal(UnmatchedScanStatus.Canceled, remembered.Ended!.Status);
+            Assert.NotNull(remembered.Ended.CompletedAt);
+        }
+
+        [Fact]
         public async Task FolderResults_AFolderNeverScanned_IsEmptyWithNoLatestScan_AndAnUnknownFolderIs404()
         {
             var harness = new Harness();

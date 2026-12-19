@@ -134,6 +134,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
             {
                 ReplacedBy = record.ReplacedBy,
                 ErrorReason = record.ErrorReason,
+                Ended = record.End,
             };
 
         // A failure always has a reason the page can explain
