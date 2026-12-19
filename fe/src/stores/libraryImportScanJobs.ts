@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
+import { keepEnd } from '@/stores/libraryImportScanJobEnd'
 import { reactive } from 'vue'
 import { compareJobEventIds, parseJobEventId } from '@/services/jobEvents/jobEventId'
 import { SCAN_HISTORY_SHOWN } from '@/utils/libraryImportScanTask'
@@ -49,6 +50,8 @@ export interface ScanJob {
   error: string | null
   errorReason: string | null
   replacedBy: string | null
+  // How a replaced or expired scan ended, which its status no longer says
+  endedAs?: 'done' | 'failed' | 'canceled'
   // The job ahead of it, while it is queued behind another
   blockedBy: { rootFolderPath: string; startedAt: string } | null
   // The folder of the job it waited behind, once it no longer waits
@@ -252,9 +255,10 @@ export function createScanJobs(deps: ScanJobsDeps) {
   function applyTo(job: ScanJob, event: JobEventEnvelope) {
     const { payload } = event
     const status = STATUS_OF_SERVER[textOf(payload.status) ?? '']
+    keepEnd(job, status, payload)
     if (status) job.status = status
     const ended = job.status !== 'queued' && job.status !== 'running'
-    job.finishedAt = ended ? new Date(deps.now()).toISOString() : null
+    if (!job.endedAs) job.finishedAt = ended ? new Date(deps.now()).toISOString() : null
     if (job.status !== 'queued' && job.blockedBy) job.waitedBehind = job.blockedBy.rootFolderPath
     job.blockedBy = job.status === 'queued' ? (blockerOf(payload.blockedBy) ?? job.blockedBy) : null
     job.foundAtOpen = false
@@ -274,7 +278,8 @@ export function createScanJobs(deps: ScanJobsDeps) {
     job.joinedBy = originsOf(payload.joinedBy)
     job.acknowledgedBy = (payload.acknowledgedBy as JobEventOrigin | null) ?? null
     noteWaitedBehind(job)
-    job.lastChangeBy = event.lastChangeBy
+    // A drop is the server's own change: it says nothing of who ended the scan, which the end keeps
+    if (!job.endedAs) job.lastChangeBy = event.lastChangeBy
     job.eventId = event.eventId
     job.lastChangeOwn = isOwnChange(event.triggeredBy, deps.own())
   }

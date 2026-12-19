@@ -364,6 +364,38 @@ describe('the job log, from the scans the server tells', () => {
       )
     })
 
+    it.each([
+      ['canceled', 'Scan of Audiobooks A canceled', undefined],
+      ['failed', 'Scan of Audiobooks A failed', undefined],
+      ['done', 'Scan of Audiobooks A finished', '3 unmatched books'],
+    ] as const)(
+      'a replaced scan that %s says so, with the time it ended',
+      (endedAs, title, message) => {
+        scanJobs.jobs = [
+          scan({
+            status: 'replaced',
+            endedAs,
+            replacedBy: 'newer',
+            itemCount: endedAs === 'done' ? 3 : null,
+            errorReason: endedAs === 'failed' ? 'folder-unavailable' : null,
+            finishedAt: '2026-08-08T10:41:00Z',
+            lastChangeBy: other,
+          }),
+        ]
+
+        const [job] = useJobsStore().jobs
+
+        expect(job).toMatchObject({
+          stale: true,
+          status: endedAs,
+          title,
+          finishedAt: '2026-08-08T10:41:00Z',
+        })
+        expect(job!.message).toContain(message ?? '')
+        expect(job!.message.includes('canceled from another browser')).toBe(endedAs === 'canceled')
+      },
+    )
+
     it('is stale, with its results lost, once the server expired it', () => {
       scanJobs.jobs = [scan({ status: 'expired' })]
 

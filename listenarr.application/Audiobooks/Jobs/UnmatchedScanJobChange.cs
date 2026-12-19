@@ -31,5 +31,17 @@ namespace Listenarr.Application.Audiobooks.Jobs
         Guid? ReplacedBy = null,
         string? RootFolderPath = null,
         DateTime? StartedAt = null,
-        UnmatchedScanBlocker? BlockedBy = null);
+        UnmatchedScanBlocker? BlockedBy = null,
+        UnmatchedScanEnd? End = null);
+
+    // How a scan ended (completed, failed or canceled), kept when a Replaced or Expired drop takes its
+    // state: a page that never saw the end shows it from here. Counts only for a completed scan, the
+    // reason only for a failed one; the others are explicit nulls
+    public sealed record UnmatchedScanEnd(
+        [property: System.Text.Json.Serialization.JsonPropertyName("status")] string Status,
+        [property: System.Text.Json.Serialization.JsonPropertyName("completedAt")] DateTime? CompletedAt,
+        [property: System.Text.Json.Serialization.JsonPropertyName("count")] int? Count,
+        [property: System.Text.Json.Serialization.JsonPropertyName("warningCount")] int? WarningCount,
+        [property: System.Text.Json.Serialization.JsonPropertyName("errorReason")] string? ErrorReason,
+        [property: System.Text.Json.Serialization.JsonPropertyName("lastChangeBy")] Listenarr.Application.Realtime.JobEvents.JobEventOrigin? LastChangeBy = null);
 }
