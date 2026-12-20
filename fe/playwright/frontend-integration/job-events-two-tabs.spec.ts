@@ -21,6 +21,7 @@ import { expect, test } from '../support/test.js'
 import {
   cancelScanButton,
   cogButton,
+  folderSelect,
   heldFolderList,
   incoming,
   incomingBook,
@@ -69,6 +70,14 @@ async function startQueuedAndLeaveForJobs(page: Page, api: ApiStubs) {
   return scan
 }
 
+// A move to another page of the app, with no page load
+async function goInApp(page: Page, url: string) {
+  await page.evaluate((to) => {
+    history.pushState({}, '', to)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, url)
+}
+
 const BADGE = '[data-testid="jobs-menu"] .notification-badge'
 
 const attentionToast = (page: Page) =>
@@ -104,17 +113,22 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     await expect(otherTab.getByTestId('job-row')).toContainText('Waiting for you')
     await expect(toast(otherTab)).toHaveCount(0)
 
-    // The question is asked where the scan's folder is shown, and answered there
-    await otherTab.goto(`/library-import?rootFolder=${incoming.id}`)
-    await expect(waitingModal(otherTab)).toBeVisible()
+    // The question is asked where the scan's folder is shown, and answered there. The tab goes there in
+    // the app, as a user does: a page load costs seconds on a loaded machine, and none is the point
+    await goInApp(otherTab, `/library-import?rootFolder=${incoming.id}`)
+    await expect(waitingModal(otherTab)).toBeVisible(jobEnd)
     await otherTab.getByTestId('waiting-decide').click()
 
     // The server's next event answers it for every tab: the toast goes, the scan is no longer waiting
-    await expect(attentionToast(page)).toHaveCount(0)
-    await api.gotoSynced(otherTab, '/jobs')
-    await expect(otherTab.getByTestId('job-row')).not.toContainText('Waiting for you')
-    // A tab opened afterwards does not ask
+    await expect(attentionToast(page)).toHaveCount(0, jobEnd)
+    await goInApp(otherTab, '/jobs')
+    const scanRow = otherTab.getByTestId('job-row')
+    await expect(scanRow).toContainText('Scanning Incoming', jobEnd)
+    await expect(scanRow).not.toContainText('Waiting for you')
+    // A tab opened afterwards does not ask: it is shown the folder before "no question" is checked
     const thirdTab = await openTab(page, api, `/library-import?rootFolder=${incoming.id}`)
+    await api.wait('getRootFolders')
+    await expect(folderSelect(thirdTab)).toHaveValue(String(incoming.id))
     await expect(waitingModal(thirdTab)).toHaveCount(0)
   })
 
