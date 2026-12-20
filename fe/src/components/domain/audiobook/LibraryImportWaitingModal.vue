@@ -85,8 +85,10 @@ const startedClock = computed(() => formatClockTime(props.otherStartedAt))
 </script>
 
 <style scoped>
+/* The modal body sets no text colour: the page default is dark on the dark panel */
 .waiting-text {
   margin: 0 0 0.75rem;
+  color: #ddd;
 }
 
 .waiting-details {
@@ -102,6 +104,7 @@ const startedClock = computed(() => formatClockTime(props.otherStartedAt))
 
 .waiting-details dd {
   margin: 0;
+  color: #ddd;
   overflow-wrap: anywhere;
 }
 </style>
