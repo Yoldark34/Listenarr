@@ -16,6 +16,8 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 using Listenarr.Application.Realtime.JobEvents;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Listenarr.Application.Audiobooks.Jobs
 {
@@ -31,10 +33,17 @@ namespace Listenarr.Application.Audiobooks.Jobs
         IAudiobookRepository audiobookRepository,
         IFileSystem fileSystem,
         IFileSystemSemanticsResolver semanticsResolver,
-        IJobEventQueue jobEvents) : IJobEventHandler
+        IJobEventQueue jobEvents,
+        ILogger<UnmatchedScanJobEventHandler>? logger = null) : IJobEventHandler
     {
+        private readonly ILogger<UnmatchedScanJobEventHandler> _logger = logger ?? NullLogger<UnmatchedScanJobEventHandler>.Instance;
+
         private const int NotFoundStatus = 404;
         private const int ConflictStatus = 409;
+        private const int ForbiddenStatus = 403;
+
+        // The key, in the details of the ended 409, of the scan whose end it is (the id sent, or the scan it joined)
+        public const string ScanJobExternalIdDetail = "scanJobExternalId";
 
         public const string StartCommand = "start";
         public const string CancelCommand = "cancel";
@@ -52,16 +61,16 @@ namespace Listenarr.Application.Audiobooks.Jobs
             JobCommandDescriptor.Create<UnmatchedScanStartCommand, UnmatchedScanStartResponse>(
                 StartCommand,
                 (context, command, cancellationToken) =>
-                    StartAsync(command.RootFolderId, command.JobExternalId, context.Origin, cancellationToken)),
+                    StartAsync(command.RootFolderId, command.JobExternalId, context.Origin, cancellationToken, context.Resend)),
             JobCommandDescriptor.Create<UnmatchedScanCancelCommand, UnmatchedScanStopResponse>(
                 CancelCommand,
-                (context, command, _) => Checked(command.JobExternalId, () => Cancel(command.JobExternalId, context.Origin))),
+                (context, command, _) => Checked(command.JobExternalId, () => Cancel(command.JobExternalId, context.Origin), CancelCommand, context)),
             JobCommandDescriptor.Create<UnmatchedScanFailCommand, UnmatchedScanStopResponse>(
                 FailCommand,
-                (context, command, _) => Checked(command.JobExternalId, () => Fail(command.JobExternalId, command.Reason, context.Origin))),
+                (context, command, _) => Checked(command.JobExternalId, () => Fail(command.JobExternalId, command.Reason, context.Origin), FailCommand, context)),
             JobCommandDescriptor.Create<UnmatchedScanAcknowledgeCommand, UnmatchedScanAcknowledgeResponse>(
                 AcknowledgeCommand,
-                (context, command, _) => Checked(command.JobExternalId, () => Acknowledge(command.JobExternalId, context.Origin))),
+                (context, command, _) => Checked(command.JobExternalId, () => Acknowledge(command.JobExternalId, context.Origin), AcknowledgeCommand, context)),
         ];
 
         public IReadOnlyList<JobQueryDescriptor> Queries =>
@@ -81,12 +90,15 @@ namespace Listenarr.Application.Audiobooks.Jobs
         ];
 
         // Idempotent by the scan's external id: the same start again (a retry, another tab) answers the scan it led to
-        // and acts on nothing. origin is null for the old endpoint, which has no browser behind it
+        // and acts on nothing. origin is null for the old endpoint, which has no browser behind it, and that endpoint
+        // has no resend: it is always a first send. resend: the tab sends it again after no answer; it changes only
+        // what a start of an id whose scan already ended is answered (see UnmatchedScanQueueService.EnqueueAsync)
         public async Task<JobHandlerResult> StartAsync(
             int rootFolderId,
             Guid jobExternalId,
             JobEventOrigin? origin,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool resend = false)
         {
             if (jobExternalId == Guid.Empty) return EmptyId();
             mutationGate.EnsureReady();
@@ -103,7 +115,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
             {
                 // Its own job, or the scan of the folder already running that it joined: the page follows the
                 // job the answer names
-                var start = await queue.EnqueueAsync(folder.Path, jobExternalId, origin);
+                var start = await queue.EnqueueAsync(folder.Path, jobExternalId, origin, resend);
                 return JobHandlerResult.Ok(new UnmatchedScanStartResponse(
                     start.JobExternalId,
                     start.Actors ?? UnmatchedScanActors.None,
@@ -121,10 +133,20 @@ namespace Listenarr.Application.Audiobooks.Jobs
                     new Dictionary<string, object?>
                     {
                         ["jobExternalId"] = jobExternalId,
+                        // The scan whose end this is: the scan a joining start joined, else the id sent
+                        [ScanJobExternalIdDetail] = ended.Record.ScanJobExternalId ?? jobExternalId,
                         ["status"] = ended.Record.Status,
                         ["replacedBy"] = ended.Record.ReplacedBy,
                         ["errorReason"] = ended.Record.ErrorReason,
                     });
+            }
+            catch (UnmatchedScanJobIdReusedException)
+            {
+                // A first send of an id whose scan ended and is still held: the browser reused an id for a new start
+                return JobHandlerResult.Error(
+                    ConflictStatus,
+                    JobEventErrorCodes.JobIdConflict,
+                    "This job external id already led to a scan that ended: a new start needs a new id.");
             }
             catch (UnmatchedScanJobExternalIdConflictException)
             {
@@ -148,7 +170,18 @@ namespace Listenarr.Application.Audiobooks.Jobs
         {
             if (!UnmatchedScanFailureReason.IsReportedByPage(reason))
                 return JobHandlerResult.InvalidPayload(new JobFieldError("reason", "A fail needs a known reason."));
-            return Stopped(jobExternalId, queue.Fail(jobExternalId, reason!, origin));
+            try
+            {
+                return Stopped(jobExternalId, queue.Fail(jobExternalId, reason!, origin));
+            }
+            catch (UnmatchedScanNotParticipantException)
+            {
+                // Only the browser and tab that started the scan, or one that joined it, may fail it
+                return JobHandlerResult.Error(
+                    ForbiddenStatus,
+                    JobEventErrorCodes.NotAParticipant,
+                    "Only a browser that started or joined this scan can fail it.");
+            }
         }
 
         // "Queue my scan": recorded once, as acknowledgedBy; a repeat answers it without an event
@@ -178,8 +211,13 @@ namespace Listenarr.Application.Audiobooks.Jobs
 
         // The empty id names nothing: refused on the job event service, while the old endpoints answered it as any
         // id nothing is known of
-        private static Task<JobHandlerResult> Checked(Guid jobExternalId, Func<JobHandlerResult> run) =>
-            Task.FromResult(jobExternalId == Guid.Empty ? EmptyId() : run());
+        // A resend is only logged: these commands are idempotent, so the answer does not depend on it
+        private Task<JobHandlerResult> Checked(Guid jobExternalId, Func<JobHandlerResult> run, string command, JobCommandContext context)
+        {
+            if (context.Resend)
+                _logger.LogInformation("The {Command} of {JobExternalId} was sent again by its tab", command, jobExternalId);
+            return Task.FromResult(jobExternalId == Guid.Empty ? EmptyId() : run());
+        }
 
         private static JobHandlerResult EmptyId() =>
             JobHandlerResult.InvalidPayload(new JobFieldError("jobExternalId", "A job external id cannot be empty."));

@@ -31,6 +31,7 @@ public sealed class JobEventSendingServiceTests : BaseTests
     private const string UnmatchedScan = JobEventTypes.UnmatchedScan;
     private const int SendAttempts = 3;
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TestSendTimeout = TimeSpan.FromSeconds(30);
     private static readonly JobEventLimits FastRetries = new() { SendAttempts = SendAttempts, SendRetryDelay = TimeSpan.Zero };
 
     [Fact]
@@ -96,6 +97,55 @@ public sealed class JobEventSendingServiceTests : BaseTests
         Assert.Equal(next.EventId.Count + 1, Enqueue(queue).EventId.Count);
     }
 
+    // A hub connection that never answers must not stall the events of every type behind it: the clock is the
+    // test's, so no real seconds pass
+    [Fact]
+    public async Task Sending_ASendThatNeverFinishes_IsAFailedAttemptAfterTheTimeout_RetriedThenDropped_AndTheNextEventIsSent()
+    {
+        var clock = new MovableClock();
+        var queue = CreateQueue();
+        var sender = new RecordingSender();
+        var observer = new RecordingObserver();
+        var stuck = Enqueue(queue);
+        var next = Enqueue(queue);
+        // Ignores its token, as a hub call stuck on a dead connection may
+        var neverAnswers = new TaskCompletionSource();
+        sender.Before = jobEvent => jobEvent.EventId == stuck.EventId ? neverAnswers.Task : Task.CompletedTask;
+        await using var running = await StartAsync(queue, sender, clock, observer);
+        using var limit = new CancellationTokenSource(WaitLimit);
+
+        for (var attempt = 1; attempt <= SendAttempts; attempt++)
+        {
+            await sender.WaitForStartedAsync(attempt);
+            await clock.WaitForPendingTimersAsync(1, limit.Token);
+            clock.Advance(TestSendTimeout);
+        }
+
+        await observer.WaitForCountAsync(1);
+        Assert.Equal(SendAttempts, sender.Started.Count(attempt => attempt.EventId == stuck.EventId));
+        Assert.Equal([next], observer.Recorded);
+        // Told to stop, so a send that honours its token lets go
+        Assert.All(sender.TokensOf(stuck), token => Assert.True(token.IsCancellationRequested));
+    }
+
+    [Fact]
+    public async Task Sending_ASendThatFinishesBeforeTheTimeout_IsNotAffectedByIt()
+    {
+        var clock = new MovableClock();
+        var queue = CreateQueue();
+        var sender = new RecordingSender();
+        var observer = new RecordingObserver();
+        var sent = Enqueue(queue);
+        await using var running = await StartAsync(queue, sender, clock, observer);
+
+        await observer.WaitForCountAsync(1);
+        // Past the timeout, after the send: nothing is left to fire on this event
+        clock.Advance(TestSendTimeout * 2);
+
+        Assert.Equal([sent], observer.Recorded);
+        Assert.Single(sender.Started);
+    }
+
     [Fact]
     public async Task Sending_AnObserverThatThrows_IsLogged_AndTheLoopGoesOn()
     {
@@ -153,6 +203,23 @@ public sealed class JobEventSendingServiceTests : BaseTests
         return new RunningService(service);
     }
 
+    private static async Task<RunningService> StartAsync(
+        JobEventQueue queue,
+        IJobEventSender sender,
+        TimeProvider clock,
+        params IJobEventSentObserver[] observers)
+    {
+        var service = new JobEventSendingService(
+            queue,
+            sender,
+            observers,
+            NullLogger<JobEventSendingService>.Instance,
+            FastRetries with { SendTimeout = TestSendTimeout },
+            clock);
+        await service.StartAsync(CancellationToken.None);
+        return new RunningService(service);
+    }
+
     private sealed class RunningService(JobEventSendingService service) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync() => await service.StopAsync(CancellationToken.None);
@@ -163,7 +230,15 @@ public sealed class JobEventSendingServiceTests : BaseTests
         private readonly object _gate = new();
         private int _running;
         private int _failuresLeft;
+        private readonly List<(JobEvent Event, CancellationToken Token)> _tokens = [];
         public List<JobEvent> Started { get; } = [];
+
+        // The token each attempt to send the event was given
+        public IReadOnlyList<CancellationToken> TokensOf(JobEvent jobEvent)
+        {
+            lock (_gate) return _tokens.Where(sent => sent.Event.EventId == jobEvent.EventId).Select(sent => sent.Token).ToList();
+        }
+
         public List<JobEvent> Sent { get; } = [];
         public int MostAtOnce { get; private set; }
         public Func<JobEvent, Task>? Before { get; set; }
@@ -175,6 +250,7 @@ public sealed class JobEventSendingServiceTests : BaseTests
             lock (_gate)
             {
                 Started.Add(jobEvent);
+                _tokens.Add((jobEvent, cancellationToken));
                 _running++;
                 MostAtOnce = Math.Max(MostAtOnce, _running);
             }

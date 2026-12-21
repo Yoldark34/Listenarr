@@ -29,6 +29,8 @@ namespace Listenarr.Application.Realtime.JobEvents
         public const string OriginRequired = "origin_required";
         public const string JobIdConflict = "job_id_conflict";
         public const string JobNotFound = "job_not_found";
+        // A fail of an active scan from a browser and tab that neither started it nor joined it
+        public const string NotAParticipant = "not_a_participant";
     }
 
     public sealed record JobFieldError(
@@ -68,8 +70,9 @@ namespace Listenarr.Application.Realtime.JobEvents
                 fieldErrors));
     }
 
-    // Who sent the command: the two ids every command carries
-    public sealed record JobCommandContext(JobEventOrigin Origin);
+    // Who sent the command (the two ids every command carries), and whether it is the tab's resend of a
+    // command it got no answer for. Only a start acts on Resend; the other commands only log it
+    public sealed record JobCommandContext(JobEventOrigin Origin, bool Resend = false);
 
     // One command of a job type: its name, its typed request and response, and what it does. The service binds
     // the payload to RequestType before calling it, and the API description lists both types

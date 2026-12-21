@@ -32,6 +32,9 @@ namespace Listenarr.Application.Realtime.JobEvents
         public const int DefaultMaxReplayRanges = 20;
         public const int DefaultSendAttempts = 3;
         public static readonly TimeSpan DefaultSendRetryDelay = TimeSpan.FromMilliseconds(500);
+        // One send of one event: a hub connection that never answers counts as a failed attempt, so it can't
+        // hold up the events of every type behind it
+        public static readonly TimeSpan DefaultSendTimeout = TimeSpan.FromSeconds(10);
 
         public int PendingPerType { get; init; } = DefaultPendingPerType;
         public int ReplayBufferSize { get; init; } = DefaultReplayBufferSize;
@@ -39,5 +42,6 @@ namespace Listenarr.Application.Realtime.JobEvents
         public int MaxReplayRanges { get; init; } = DefaultMaxReplayRanges;
         public int SendAttempts { get; init; } = DefaultSendAttempts;
         public TimeSpan SendRetryDelay { get; init; } = DefaultSendRetryDelay;
+        public TimeSpan SendTimeout { get; init; } = DefaultSendTimeout;
     }
 }

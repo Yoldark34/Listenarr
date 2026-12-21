@@ -145,7 +145,7 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
         public async Task Fail_QueuesOneCompleteEventWithTheReasonThePageGave_NamingTheCommandsIds()
         {
             var queue = CreateQueue();
-            var jobExternalId = (await queue.EnqueueAsync(RootFolderPath, Guid.NewGuid())).JobExternalId;
+            var jobExternalId = (await queue.EnqueueAsync(RootFolderPath, Guid.NewGuid(), FirstTab)).JobExternalId;
             queue.TakeEvents();
 
             queue.Fail(jobExternalId, UnmatchedScanFailureReason.StartUnanswered, FirstTab);
@@ -202,24 +202,6 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
             Assert.Equal(new[] { OtherBrowser }, Assert.IsAssignableFrom<IEnumerable<JobEventOrigin>>(firstJoin.Payload["joinedBy"]));
             Assert.Equal(new[] { OtherBrowser, SecondTab }, Assert.IsAssignableFrom<IEnumerable<JobEventOrigin>>(secondJoin.Payload["joinedBy"]));
             Assert.Equal(firstJoin.EventId.Count + 1, secondJoin.EventId.Count);
-        }
-
-        // The joining start's id is recorded nowhere: sent again once the joined scan ended, it starts a new scan
-        [Fact]
-        public async Task EnqueueAsync_AJoiningStartSentAgainAfterTheJoinedScanEnded_StartsANewScan()
-        {
-            var queue = CreateQueue();
-            var scan = (await queue.EnqueueAsync(RootFolderPath, Guid.NewGuid(), FirstTab)).JobExternalId;
-            var joiningId = Guid.NewGuid();
-            var joined = await queue.EnqueueAsync(RootFolderPath, joiningId, OtherBrowser);
-            queue.Cancel(scan, FirstTab);
-
-            var again = await queue.EnqueueAsync(RootFolderPath, joiningId, OtherBrowser);
-
-            Assert.Equal(scan, joined.JobExternalId);
-            Assert.Equal(joiningId, again.JobExternalId);
-            Assert.NotEqual(scan, again.JobExternalId);
-            Assert.Equal(UnmatchedScanStartOutcome.Started, again.Outcome);
         }
 
         [Fact]

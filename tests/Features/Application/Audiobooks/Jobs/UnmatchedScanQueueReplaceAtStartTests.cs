@@ -146,7 +146,9 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
             await queue.EnqueueAsync(RootFolderPath, jobExternalId);
             End(queue, jobExternalId, UnmatchedScanStatus.Completed);
 
-            await queue.EnqueueAsync(RootFolderPath, jobExternalId);
+            // A resend asks what became of its start: told how it ended, and nothing is replaced
+            await Assert.ThrowsAsync<UnmatchedScanJobEndedException>(
+                () => queue.EnqueueAsync(RootFolderPath, jobExternalId, resend: true));
 
             Assert.True(queue.TryFindJob(jobExternalId, out _));
             Assert.False(queue.TryFindRecord(jobExternalId, out _));

@@ -29,6 +29,9 @@ namespace Listenarr.Tests.Features.Infrastructure.Realtime.JobEvents;
 [Trait("Category", "Realtime")]
 public sealed class JobEventDispatcherTests : BaseTests
 {
+    private const string BrowserId = "6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f";
+    private const string SessionId = "0c4b8e1a-52d7-4f3b-8a69-1e2d3c4b5a69";
+    private const int OversizedIdLength = 100_000;
     private const string EchoJobType = "EchoJob";
     private const string OtherJobType = "OtherJob";
     private const string EchoCommand = "echo";
@@ -49,8 +52,59 @@ public sealed class JobEventDispatcherTests : BaseTests
         Assert.Same(harness.Echo.Answer, answered);
         var call = Assert.Single(harness.Echo.Calls);
         Assert.Equal(new EchoRequest(7, ScanId, "hello"), call.Request);
-        Assert.Equal(new JobEventOrigin("browser-1", "session-1"), call.Origin);
+        Assert.Equal(new JobEventOrigin(BrowserId, SessionId), call.Origin);
         Assert.Empty(harness.OtherHandler.Calls);
+    }
+
+    // false on the first send, true when the tab sends the command again after no answer; left out, a first send
+    [Theory]
+    [InlineData("""{"browserId":"6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f","sessionId":"0c4b8e1a-52d7-4f3b-8a69-1e2d3c4b5a69","jobType":"EchoJob","command":"echo","payload":{"rootFolderId":7,"jobExternalId":"11111111-2222-3333-4444-555555555555"}}""", false)]
+    [InlineData("""{"browserId":"6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f","sessionId":"0c4b8e1a-52d7-4f3b-8a69-1e2d3c4b5a69","jobType":"EchoJob","command":"echo","resend":false,"payload":{"rootFolderId":7,"jobExternalId":"11111111-2222-3333-4444-555555555555"}}""", false)]
+    [InlineData("""{"browserId":"6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f","sessionId":"0c4b8e1a-52d7-4f3b-8a69-1e2d3c4b5a69","jobType":"EchoJob","command":"echo","resend":true,"payload":{"rootFolderId":7,"jobExternalId":"11111111-2222-3333-4444-555555555555"}}""", true)]
+    public async Task ExecuteCommandAsync_HandsTheEnvelopesResendToTheHandlerWithTheCommand(string body, bool resend)
+    {
+        var harness = new Harness();
+        var envelope = JsonSerializer.Deserialize<JobCommandEnvelope>(body)!;
+
+        await harness.Dispatcher.ExecuteCommandAsync(envelope, CancellationToken.None);
+
+        Assert.Equal(resend, Assert.Single(harness.Echo.Calls).Resend);
+    }
+
+    // Stored in every job and event and sent to every tab, so bounded: only the 36-character form of a UUID passes
+    [Theory]
+    [InlineData("browser-1", SessionId, "browserId")]
+    [InlineData(BrowserId, "session-1", "sessionId")]
+    [InlineData("{6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f}", SessionId, "browserId")]
+    [InlineData("6f1f6d2a3c3e4b8a9d570a1b2c3d4e5f", SessionId, "browserId")]
+    [InlineData(BrowserId, "0c4b8e1a-52d7-4f3b-8a69-1e2d3c4b5a69-and-more", "sessionId")]
+    public async Task ExecuteCommandAsync_ABrowserIdOrSessionIdThatIsNotAUuid_Is400InvalidPayloadNamingTheField_AndTheHandlerIsNotCalled(
+        string browserId,
+        string sessionId,
+        string field)
+    {
+        var harness = new Harness();
+
+        var answered = await harness.Dispatcher.ExecuteCommandAsync(
+            Command(browserId: browserId, sessionId: sessionId),
+            CancellationToken.None);
+
+        var error = AssertError(answered, 400, JobEventErrorCodes.InvalidPayload);
+        Assert.Equal([field], error.FieldErrors!.Select(fieldError => fieldError.Field));
+        Assert.Empty(harness.Echo.Calls);
+    }
+
+    [Fact]
+    public async Task ExecuteCommandAsync_AnOversizedBrowserId_IsRefusedBeforeTheHandler()
+    {
+        var harness = new Harness();
+
+        var answered = await harness.Dispatcher.ExecuteCommandAsync(
+            Command(browserId: new string('a', OversizedIdLength)),
+            CancellationToken.None);
+
+        AssertError(answered, 400, JobEventErrorCodes.InvalidPayload);
+        Assert.Empty(harness.Echo.Calls);
     }
 
     [Fact]
@@ -149,7 +203,7 @@ public sealed class JobEventDispatcherTests : BaseTests
         using var payload = JsonDocument.Parse(payloadJson);
 
         var answered = await harness.Dispatcher.ExecuteCommandAsync(
-            new JobCommandEnvelope("browser-1", "session-1", EchoJobType, EchoCommand, payload.RootElement.Clone()),
+            new JobCommandEnvelope(BrowserId, SessionId, EchoJobType, EchoCommand, payload.RootElement.Clone()),
             CancellationToken.None);
 
         var error = AssertError(answered, 400, JobEventErrorCodes.InvalidPayload);
@@ -180,7 +234,7 @@ public sealed class JobEventDispatcherTests : BaseTests
         using var payload = JsonDocument.Parse(payloadJson);
 
         var answered = await new Harness().Dispatcher.ExecuteCommandAsync(
-            new JobCommandEnvelope("browser-1", "session-1", EchoJobType, EchoCommand, payload.RootElement.Clone()),
+            new JobCommandEnvelope(BrowserId, SessionId, EchoJobType, EchoCommand, payload.RootElement.Clone()),
             CancellationToken.None);
 
         var error = AssertError(answered, 400, JobEventErrorCodes.InvalidPayload);
@@ -294,8 +348,8 @@ public sealed class JobEventDispatcherTests : BaseTests
     }
 
     private static JobCommandEnvelope Command(
-        string? browserId = "browser-1",
-        string? sessionId = "session-1",
+        string? browserId = BrowserId,
+        string? sessionId = SessionId,
         string? jobType = EchoJobType,
         string? command = EchoCommand,
         JsonElement? payload = null,
@@ -329,7 +383,7 @@ public sealed class JobEventDispatcherTests : BaseTests
 
     private sealed class EchoHandler(string jobType) : IJobEventHandler
     {
-        public sealed record CommandCall(EchoRequest Request, JobEventOrigin Origin);
+        public sealed record CommandCall(EchoRequest Request, JobEventOrigin Origin, bool Resend = false);
 
         public List<CommandCall> Calls { get; } = [];
         public List<PeekRequest> QueryCalls { get; } = [];
@@ -342,7 +396,7 @@ public sealed class JobEventDispatcherTests : BaseTests
         [
             JobCommandDescriptor.Create<EchoRequest, EchoAnswer>(EchoCommand, (context, request, _) =>
             {
-                Calls.Add(new CommandCall(request, context.Origin));
+                Calls.Add(new CommandCall(request, context.Origin, context.Resend));
                 return Task.FromResult(Answer);
             }),
             JobCommandDescriptor.Create<StrictRequest, EchoAnswer>(StrictCommand, (_, _, _) => Task.FromResult(Answer)),

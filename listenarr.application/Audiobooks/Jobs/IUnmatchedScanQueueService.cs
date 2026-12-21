@@ -25,16 +25,20 @@ namespace Listenarr.Application.Audiobooks.Jobs
         // jobExternalId: EXTERNAL, made by the client, not by the server (see
         // UnmatchedScanJob.JobExternalId): the UUID the page made for the job and knows it by (the
         // job's Id stays on the server), the start's idempotency key. Known for the same folder: that
-        // job, never a second run (a held ended job too: it answers `started`, and the
-        // page reads its real state at its next status); known for another folder:
-        // UnmatchedScanJobExternalIdConflictException. A new id while the folder is queued or scanned
-        // joins that scan. Returns the external id of the job the start runs as: its own, or the one
-        // of the scan it joined (which the page then follows); never the job's Id. A joining start's
-        // id is recorded nowhere: sent again once the joined scan ended, it starts a new scan of the
-        // folder (at worst a second scan; the first one's results go stale where they were shown).
+        // job, never a second run; known for another folder: UnmatchedScanJobExternalIdConflictException.
+        // A new id while the folder is queued or scanned joins that scan, and is kept as a joined id of it
+        // for as long as the scan is held (then recorded like it). Returns the external id of the job the
+        // start runs as: its own, or the one of the scan it joined (which the page then follows); never
+        // the job's Id. By what became of the scan an id (its own or joined) leads to:
+        // - active: its state, whatever the send, no action and no event;
+        // - ended but still held: the first send reuses an id (UnmatchedScanJobIdReusedException), a resend
+        //   gets UnmatchedScanJobEndedException with how it ended;
+        // - dropped, or canceled or failed before its start: UnmatchedScanJobEndedException on both sends.
+        // resend: the tab sends the start again after no answer. For an id nothing is known of, a resend
+        // is the first send that never arrived, and starts as such
         // origin: who sent the start (null for a start with no browser behind it, as the old endpoints): recorded
         // as the job's origin, or added to its joinedBy when the start joins a scan, and named by the Queued event
-        Task<UnmatchedScanStartResult> EnqueueAsync(string rootFolderPath, Guid jobExternalId, JobEventOrigin? origin = null);
+        Task<UnmatchedScanStartResult> EnqueueAsync(string rootFolderPath, Guid jobExternalId, JobEventOrigin? origin = null, bool resend = false);
         // What the server remembers of an id it holds no job for (see UnmatchedScanJobRecord)
         bool TryFindRecord(Guid jobExternalId, out UnmatchedScanJobRecord? record);
         // The active job a queued job waits behind (the running one, else the oldest queued ahead of it).

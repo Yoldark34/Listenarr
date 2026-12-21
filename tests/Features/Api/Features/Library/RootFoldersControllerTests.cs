@@ -41,7 +41,7 @@ namespace Listenarr.Tests.Features.Api.Features.Library
             public System.Threading.Channels.ChannelReader<UnmatchedScanJob> Reader =>
                 System.Threading.Channels.Channel.CreateUnbounded<UnmatchedScanJob>().Reader;
             public Task PurgeWhenDueAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-            public Task<UnmatchedScanStartResult> EnqueueAsync(string rootFolderPath, Guid jobExternalId, JobEventOrigin? origin = null) =>
+            public Task<UnmatchedScanStartResult> EnqueueAsync(string rootFolderPath, Guid jobExternalId, JobEventOrigin? origin = null, bool resend = false) =>
                 Task.FromResult(new UnmatchedScanStartResult(jobExternalId, UnmatchedScanStartOutcome.Started, null));
             public bool TryFindRecord(Guid jobExternalId, out UnmatchedScanJobRecord? record)
             {
@@ -845,6 +845,27 @@ namespace Listenarr.Tests.Features.Api.Features.Library
             var error = answer.GetProperty("error").GetString();
             Assert.Contains("did not answer the start", error);
             Assert.DoesNotContain("server logs", error);
+        }
+
+        // This endpoint has no browser behind it: it can fail a scan no browser started, never a participant's
+        [Fact]
+        public async Task FailUnmatchedScan_AScanABrowserStarted_Is403NotAParticipant_AndTheScanKeepsGoing()
+        {
+            using var db = CreateDb();
+            var queue = RealQueue();
+            var jobExternalId = (await queue.EnqueueAsync(
+                FileUtils.GetAbsolutePath("fail-participant-root"),
+                Guid.NewGuid(),
+                new Listenarr.Application.Realtime.JobEvents.JobEventOrigin("browser-1", "session-1"))).JobExternalId;
+            var controller = new RootFoldersController(new FakeService(), queue, new EfAudiobookFileRepository(db), new AudiobookRepository(db), new LocalFileSystem());
+
+            var result = Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(
+                controller.FailUnmatchedScan(jobExternalId, new UnmatchedScanFailRequest("start-unanswered")));
+
+            Assert.Equal(403, result.StatusCode);
+            Assert.Equal("not_a_participant", JsonSerializer.SerializeToElement(result.Value).GetProperty("code").GetString());
+            Assert.True(queue.TryFindJob(jobExternalId, out var job));
+            Assert.Equal(UnmatchedScanStatus.Queued, job!.Snapshot().Status);
         }
 
         [Fact]

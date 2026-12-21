@@ -24,6 +24,21 @@ namespace Listenarr.Application.Audiobooks.Jobs
         public Guid JobExternalId { get; } = jobExternalId;
     }
 
+    // A fail of an active scan from a browser and tab that neither started it nor joined it
+    public sealed class UnmatchedScanNotParticipantException(Guid jobExternalId)
+        : InvalidOperationException($"The sender of the fail is not a participant of scan {jobExternalId}.")
+    {
+        public Guid JobExternalId { get; } = jobExternalId;
+    }
+
+    // A first send of a start whose id (or joined id) belongs to a scan that ended and is still held: the
+    // browser reused an id for a new start. A resend of it is answered with how the scan ended instead
+    public sealed class UnmatchedScanJobIdReusedException(Guid jobExternalId)
+        : InvalidOperationException($"The job external id {jobExternalId} already led to a scan that ended: a new start needs a new id.")
+    {
+        public Guid JobExternalId { get; } = jobExternalId;
+    }
+
     // A start whose job external id the server has a record of (it was canceled, failed, replaced or
     // expired): that outcome stands, so no job is made nor joined
     public sealed class UnmatchedScanJobEndedException(Guid jobExternalId, UnmatchedScanJobRecord record)

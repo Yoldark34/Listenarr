@@ -302,6 +302,108 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
             Assert.Equal(typeof(UnmatchedScanStartResponse), handler.Commands[0].ResponseType);
         }
 
+        // A resend of a start whose scan ended is told how it ended, on the 409 the page reads (job_ended); the first
+        // send of that id is a reused id
+        [Theory]
+        [InlineData(false, JobEventErrorCodes.JobIdConflict)]
+        [InlineData(true, UnmatchedScanErrorCodes.JobEnded)]
+        public async Task StartCommand_ForAnIdWhoseScanEnded_IsAnIdConflictOnTheFirstSend_AndEndedOnAResend(bool resend, string code)
+        {
+            var harness = new Harness();
+            var scan = Guid.NewGuid();
+            await harness.Handler.StartAsync(ImportFolderId, scan, FirstTab, default);
+            harness.Queue.Cancel(scan, FirstTab);
+
+            var answered = await StartThroughItsDescriptorAsync(harness, scan, resend);
+
+            Assert.Equal(409, answered.Status);
+            var error = Assert.IsType<JobEventError>(answered.Body);
+            Assert.Equal(code, error.Code);
+            if (resend)
+            {
+                Assert.Equal(scan, error.Details![UnmatchedScanJobEventHandler.ScanJobExternalIdDetail]);
+                Assert.Equal(scan, error.Details["jobExternalId"]);
+                Assert.Equal(UnmatchedScanStatus.Canceled, error.Details["status"]);
+            }
+        }
+
+        [Fact]
+        public async Task StartCommand_AJoiningStartResentAfterTheJoinedScanEnded_IsToldTheJoinedScansEnd_AndStartsNothing()
+        {
+            var harness = new Harness();
+            var scan = Guid.NewGuid();
+            var joiner = Guid.NewGuid();
+            await harness.Handler.StartAsync(ImportFolderId, scan, FirstTab, default);
+            await harness.Handler.StartAsync(ImportFolderId, joiner, OtherBrowser, default);
+            Assert.True(harness.Queue.TryFindJob(scan, out var job));
+            harness.Queue.UpdateJob(job!.Id, UnmatchedScanStatus.Failed, error: "boom", errorReason: "scan-failed");
+            var latest = harness.Events.LatestEventId(JobEventTypes.UnmatchedScan);
+
+            var answered = await StartThroughItsDescriptorAsync(harness, joiner, resend: true);
+
+            Assert.Equal(409, answered.Status);
+            var error = Assert.IsType<JobEventError>(answered.Body);
+            Assert.Equal(UnmatchedScanErrorCodes.JobEnded, error.Code);
+            Assert.Equal(joiner, error.Details!["jobExternalId"]);
+            Assert.Equal(scan, error.Details[UnmatchedScanJobEventHandler.ScanJobExternalIdDetail]);
+            Assert.Equal(UnmatchedScanStatus.Failed, error.Details["status"]);
+            Assert.Equal("scan-failed", error.Details["errorReason"]);
+            Assert.Null(error.Details["replacedBy"]);
+            Assert.Single(harness.Queue.ListJobs());
+            Assert.Equal(latest, harness.Events.LatestEventId(JobEventTypes.UnmatchedScan));
+        }
+
+        [Theory]
+        [InlineData(UnmatchedScanJobEventHandler.CancelCommand)]
+        [InlineData(UnmatchedScanJobEventHandler.AcknowledgeCommand)]
+        [InlineData(UnmatchedScanJobEventHandler.FailCommand)]
+        public async Task TheOtherCommands_OnlyLogAResend_AndAnswerTheSame(string command)
+        {
+            var logger = new RecordingLogger();
+            var harness = new Harness(logger);
+            var scan = Guid.NewGuid();
+            await harness.Handler.StartAsync(ImportFolderId, scan, FirstTab, default);
+            var descriptor = harness.Handler.Commands.Single(candidate => candidate.Name == command);
+            object request = command switch
+            {
+                UnmatchedScanJobEventHandler.CancelCommand => new UnmatchedScanCancelCommand(scan),
+                UnmatchedScanJobEventHandler.AcknowledgeCommand => new UnmatchedScanAcknowledgeCommand(scan),
+                _ => new UnmatchedScanFailCommand(scan, "start-unanswered"),
+            };
+
+            var first = await descriptor.Handle(new JobCommandContext(FirstTab, Resend: false), request, default);
+            Assert.Empty(logger.Messages);
+            var resent = await descriptor.Handle(new JobCommandContext(FirstTab, Resend: true), request, default);
+
+            Assert.Equal(first.Status, resent.Status);
+            Assert.Single(logger.Messages, message => message.Contains("sent again") && message.Contains(command));
+        }
+
+        [Fact]
+        public async Task FailCommand_FromABrowserThatIsNoParticipant_Is403NotAParticipant_AndTheScanKeepsGoing()
+        {
+            var harness = new Harness();
+            var scan = Guid.NewGuid();
+            await harness.Handler.StartAsync(ImportFolderId, scan, FirstTab, default);
+            var latest = harness.Events.LatestEventId(JobEventTypes.UnmatchedScan);
+            var fail = harness.Handler.Commands.Single(command => command.Name == UnmatchedScanJobEventHandler.FailCommand);
+
+            var refused = await fail.Handle(new JobCommandContext(OtherBrowser), new UnmatchedScanFailCommand(scan, "start-unanswered"), default);
+            var accepted = await fail.Handle(new JobCommandContext(FirstTab), new UnmatchedScanFailCommand(scan, "start-unanswered"), default);
+
+            Assert.Equal(403, refused.Status);
+            Assert.Equal(JobEventErrorCodes.NotAParticipant, Assert.IsType<JobEventError>(refused.Body).Code);
+            Assert.Equal(UnmatchedScanStatus.Failed, Success<UnmatchedScanStopResponse>(accepted).Status);
+            Assert.NotEqual(latest, harness.Events.LatestEventId(JobEventTypes.UnmatchedScan));
+        }
+
+        private static Task<JobHandlerResult> StartThroughItsDescriptorAsync(Harness harness, Guid jobExternalId, bool resend) =>
+            harness.Handler.Commands.Single(command => command.Name == UnmatchedScanJobEventHandler.StartCommand)
+                .Handle(
+                    new JobCommandContext(OtherBrowser, resend),
+                    new UnmatchedScanStartCommand(ImportFolderId, jobExternalId),
+                    default);
+
         private static T Success<T>(JobHandlerResult answered)
             where T : class
         {
@@ -309,9 +411,21 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
             return Assert.IsType<T>(answered.Body);
         }
 
+        private sealed class RecordingLogger : ILogger<UnmatchedScanJobEventHandler>
+        {
+            public List<string> Messages { get; } = [];
+
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                Messages.Add(formatter(state, exception));
+        }
+
         private sealed class Harness
         {
-            public Harness()
+            public Harness(ILogger<UnmatchedScanJobEventHandler>? logger = null)
             {
                 Events = new JobEventQueue(NullLogger<JobEventQueue>.Instance, new JobEventLimits { PendingPerType = int.MaxValue });
                 Queue = new UnmatchedScanQueueService(
@@ -355,7 +469,8 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
                     Mock.Of<IAudiobookRepository>(),
                     Mock.Of<IFileSystem>(),
                     Mock.Of<IFileSystemSemanticsResolver>(),
-                    Events);
+                    Events,
+                    logger);
             }
 
             public JobEventQueue Events { get; }

@@ -29,7 +29,8 @@ namespace Listenarr.Api.Features.Library;
 /// Required: it is the start's idempotency key, so sending the same start again returns the same job
 /// instead of a second scan. The answer's jobExternalId names the scan the start runs as: this UUID, or,
 /// when the folder is already being scanned (another tab or browser), that scan's UUID, which the page
-/// then follows (this UUID is then recorded nowhere).
+/// then follows (this UUID is kept as an id of that scan while it is held). This endpoint has no resend: every
+/// call is a first send.
 /// </summary>
 public sealed record UnmatchedScanStartRequest(
     [property: JsonPropertyName("jobExternalId")] Guid? JobExternalId);
@@ -216,7 +217,12 @@ public partial class RootFoldersController
     [HttpPost("unmatched-jobs/{jobExternalId}/fail")]
     public IActionResult FailUnmatchedScan(Guid jobExternalId, [FromBody] UnmatchedScanFailRequest? request)
     {
-        if (_unmatchedScans.Fail(jobExternalId, request?.Reason, null).Body is not UnmatchedScanStopResponse failed)
+        var answered = _unmatchedScans.Fail(jobExternalId, request?.Reason, null);
+        // This endpoint has no browser behind it, so it can fail only a scan no browser started: a participant's scan
+        // is refused as on the job event service
+        if (answered.Status == StatusCodes.Status403Forbidden)
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ((JobEventError)answered.Body).Message, code = JobEventErrorCodes.NotAParticipant });
+        if (answered.Body is not UnmatchedScanStopResponse failed)
             return BadRequest(new { message = "A fail needs a known reason.", code = "unmatched_scan_fail_reason_invalid" });
         return Ok(new { jobExternalId = jobExternalId.ToString(), status = failed.Status });
     }

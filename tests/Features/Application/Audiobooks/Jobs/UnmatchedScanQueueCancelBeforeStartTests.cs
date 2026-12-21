@@ -29,7 +29,7 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
     {
         private const string RootFolderPath = "/library/import";
         private const string OtherFolderPath = "/library/other";
-        private const int RecordsAtTheCap = UnmatchedScanJobRecords.MaxRecords;
+        private const int RecordsAtTheCap = UnmatchedScanJobRecords.MaxPreStartRecords;
         private const int RaceIterations = 300;
 
         [Fact]

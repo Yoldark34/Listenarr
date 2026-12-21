@@ -421,7 +421,7 @@ public sealed class UnmatchedScanBackgroundServiceTests : BaseTests
 
         public Task PurgeWhenDueAsync(CancellationToken cancellationToken) => inner.PurgeWhenDueAsync(cancellationToken);
 
-        public Task<UnmatchedScanStartResult> EnqueueAsync(string rootFolderPath, Guid jobExternalId, JobEventOrigin? origin = null) =>
+        public Task<UnmatchedScanStartResult> EnqueueAsync(string rootFolderPath, Guid jobExternalId, JobEventOrigin? origin = null, bool resend = false) =>
             inner.EnqueueAsync(rootFolderPath, jobExternalId, origin);
 
         public bool TryFindRecord(Guid jobExternalId, out UnmatchedScanJobRecord? record) =>

@@ -168,20 +168,20 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
             Assert.Equal(RootFolderPath, again.BlockedBy!.RootFolderPath);
         }
 
-        // A retry of a job that already ended: nothing blocks it any more, and it answers its own id
+        // A resend of a start whose job ended is told how it ended, never answered as a start (that answer would
+        // only hold until the job is dropped); the first send of the id is a reused id
         [Fact]
-        public async Task EnqueueAsync_TheSameStartAgain_AfterItsJobEnded_StartedWithTheSameId()
+        public async Task EnqueueAsync_TheSameStartAgain_AfterItsJobEnded_IsReusedOnTheFirstSend_AndEndedOnAResend()
         {
             var queue = CreateQueue(new MovableClock());
             var id = Guid.NewGuid();
             var job = await queue.EnqueueJobIdAsync(RootFolderPath, id);
             queue.UpdateJob(job, UnmatchedScanStatus.Completed, new List<UnmatchedFileResult>());
 
-            var again = await queue.EnqueueAsync(RootFolderPath, id);
+            await Assert.ThrowsAsync<UnmatchedScanJobIdReusedException>(() => queue.EnqueueAsync(RootFolderPath, id));
+            var ended = await Assert.ThrowsAsync<UnmatchedScanJobEndedException>(() => queue.EnqueueAsync(RootFolderPath, id, resend: true));
 
-            Assert.Equal(id, again.JobExternalId);
-            Assert.Equal(UnmatchedScanStartOutcome.Started, again.Outcome);
-            Assert.Null(again.BlockedBy);
+            Assert.Equal(UnmatchedScanStatus.Completed, ended.Record.Status);
         }
 
         // A stress test, not a proof: the window between the sequence number and the worker's channel is

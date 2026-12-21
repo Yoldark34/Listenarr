@@ -229,4 +229,72 @@ public sealed class JobEventReplayBufferTests : BaseTests
 
     private static JobEventReplayRange Range(JobEvent after, JobEvent? until) =>
         new(after.EventId.ToString(), until?.EventId.ToString());
+
+    // The refusals come from the ids alone: a range of millions of events (the ids of a long-running server, or a
+    // forged one) must cost nothing, not be built and then counted
+    [Fact]
+    public void Replay_AHugeRange_IsRefusedByTheLimit_WithoutGatheringTheEventsItAsksFor()
+    {
+        var buffer = BufferStartingAt(FarCount);
+        var range = new JobEventReplayRange(IdOf(1).ToString(), null);
+
+        var (result, allocated) = Measure(() => buffer.Replay([range]));
+
+        Assert.Equal(JobEventReplayError.ReplayLimitExceeded, result.ErrorCode);
+        Assert.True(allocated < MostAllocatedByARefusal, $"The refusal allocated {allocated} bytes");
+    }
+
+    [Fact]
+    public void Replay_ARangeStartingBeforeTheOldestBufferedEvent_IsRefusedAsUnavailable_WithoutGathering()
+    {
+        // Inside the limit, but all of it older than what the buffer holds
+        var buffer = BufferStartingAt(FarCount, ALimitAboveTheRange);
+        var range = new JobEventReplayRange(IdOf(1).ToString(), IdOf(AnOldRangeEnd).ToString());
+
+        var (result, allocated) = Measure(() => buffer.Replay([range]));
+
+        Assert.Equal(JobEventReplayError.EventsUnavailable, result.ErrorCode);
+        Assert.True(allocated < MostAllocatedByARefusal, $"The refusal allocated {allocated} bytes");
+    }
+
+    [Fact]
+    public void Replay_SeveralRangesTogetherPastTheLimit_AreRefusedByTheLimit()
+    {
+        var buffer = BufferStartingAt(FarCount);
+        var first = new JobEventReplayRange(IdOf(FarCount).ToString(), IdOf(FarCount + HalfTheLimitAndMore).ToString());
+        var second = new JobEventReplayRange(IdOf(FarCount + HalfTheLimitAndMore).ToString(), IdOf(FarCount + (2 * HalfTheLimitAndMore)).ToString());
+
+        Assert.Equal(JobEventReplayError.ReplayLimitExceeded, buffer.Replay([first, second]).ErrorCode);
+    }
+
+    private const long FarCount = 5_000_000;
+    private const int ReplayLimit = 300;
+    private const int HalfTheLimitAndMore = 200;
+    private const int ALimitAboveTheRange = 2_000_000;
+    private const long AnOldRangeEnd = 900_000;
+    private const int RoomForTheRange = 1000;
+    private const long MostAllocatedByARefusal = 64 * 1024;
+    private const long ABootTimestamp = 1_765_000_000;
+
+    private static JobEventId IdOf(long count) => new(ABootTimestamp, count);
+
+    // A buffer whose events carry the counts of a server that has queued millions of them: the seam is the first
+    // event's own count, so no millions are made
+    private static JobEventReplayBuffer BufferStartingAt(long firstCount, int replayLimit = ReplayLimit)
+    {
+        var buffer = new JobEventReplayBuffer(
+            ABootTimestamp,
+            new JobEventLimits { ReplayBufferSize = RoomForTheRange, EventReplayLimit = replayLimit });
+        for (var count = firstCount; count < firstCount + (3 * ReplayLimit); count++)
+            buffer.Add(new JobEvent(UnmatchedScan, "UnmatchedScanJobChanged", IdOf(count), Guid.NewGuid(), null, new Dictionary<string, object?>()));
+        return buffer;
+    }
+
+    // What the call allocated on this thread: a count, not a time, so it holds on any machine
+    private static (JobEventReplayResult Result, long Allocated) Measure(Func<JobEventReplayResult> replay)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = replay();
+        return (result, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
 }

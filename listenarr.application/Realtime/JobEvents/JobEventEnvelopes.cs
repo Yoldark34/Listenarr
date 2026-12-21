@@ -20,13 +20,16 @@ using System.Text.Json.Serialization;
 
 namespace Listenarr.Application.Realtime.JobEvents
 {
-    // POST /api/v1/job-events/commands: the browser's ids, the job type, the command and its payload
+    // POST /api/v1/job-events/commands: the browser's ids, the job type, the command and its payload. Resend is
+    // false on the first send of a command and true when the tab's service sends it again after no answer: it
+    // lets the server tell a lost first send from a lost answer. Left out, it is a first send
     public sealed record JobCommandEnvelope(
         [property: JsonPropertyName("browserId")] string? BrowserId,
         [property: JsonPropertyName("sessionId")] string? SessionId,
         [property: JsonPropertyName("jobType")] string? JobType,
         [property: JsonPropertyName("command")] string? Command,
-        [property: JsonPropertyName("payload")] JsonElement? Payload);
+        [property: JsonPropertyName("payload")] JsonElement? Payload,
+        [property: JsonPropertyName("resend")] bool Resend = false);
 
     // POST /api/v1/job-events/queries: queries carry neither id
     public sealed record JobQueryEnvelope(

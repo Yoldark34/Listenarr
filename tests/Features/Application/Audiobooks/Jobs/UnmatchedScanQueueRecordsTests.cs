@@ -150,11 +150,11 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
         }
 
         [Fact]
-        public async Task TryFindRecord_PastTheCap_ForgetsTheOldestRecordFirst()
+        public async Task TryFindRecord_PastTheCapOfPreStartRecords_ForgetsTheOldestRecordFirst()
         {
             var clock = new MovableClock();
             var queue = CreateQueue(clock);
-            var ids = Enumerable.Range(0, UnmatchedScanJobRecords.MaxRecords + 1).Select(_ => Guid.NewGuid()).ToList();
+            var ids = Enumerable.Range(0, UnmatchedScanJobRecords.MaxPreStartRecords + 1).Select(_ => Guid.NewGuid()).ToList();
             foreach (var id in ids)
             {
                 queue.Cancel(id);

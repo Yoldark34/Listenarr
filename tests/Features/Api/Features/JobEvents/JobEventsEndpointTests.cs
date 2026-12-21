@@ -75,7 +75,7 @@ public sealed class JobEventsEndpointTests : BaseTests
         using var response = await PostAsync(
             client,
             CommandsPath,
-            $$$"""{"browserId":"b1","sessionId":"s1","jobType":"UnmatchedScan","command":"cancel","payload":{"jobExternalId":"{{{scan}}}"}}""");
+            $$$"""{"browserId":"6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f","sessionId":"0c4b8e1a-52d7-4f3b-8a69-1e2d3c4b5a69","jobType":"UnmatchedScan","command":"cancel","payload":{"jobExternalId":"{{{scan}}}"}}""");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var answer = await ReadAsync(response);
@@ -83,7 +83,7 @@ public sealed class JobEventsEndpointTests : BaseTests
         Assert.Equal(UnmatchedScanStatus.Canceled, answer.GetProperty("status").GetString());
         // Present as null, not left out
         Assert.Equal(JsonValueKind.Null, answer.GetProperty("origin").ValueKind);
-        Assert.Equal("b1", answer.GetProperty("lastChangeBy").GetProperty("browserId").GetString());
+        Assert.Equal("6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f", answer.GetProperty("lastChangeBy").GetProperty("browserId").GetString());
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class JobEventsEndpointTests : BaseTests
         using var response = await PostAsync(
             client,
             CommandsPath,
-            """{"browserId":"b1","sessionId":"s1","jobType":"UnmatchedScan","command":"start","payload":{"rootFolderId":1}}""");
+            """{"browserId":"6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f","sessionId":"0c4b8e1a-52d7-4f3b-8a69-1e2d3c4b5a69","jobType":"UnmatchedScan","command":"start","payload":{"rootFolderId":1}}""");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var error = await ReadAsync(response);
@@ -158,6 +158,9 @@ public sealed class JobEventsEndpointTests : BaseTests
         Assert.True(response.GetProperty("properties").TryGetProperty("acknowledgedBy", out _));
         Assert.True(root.GetProperty("paths").TryGetProperty(CommandsPath, out _));
         Assert.True(root.GetProperty("paths").TryGetProperty(QueriesPath, out _));
+        // The envelope every command is sent in says whether it is the tab's first send or a resend
+        var envelope = schemas.GetProperty(typeof(JobCommandEnvelope).FullName!).GetProperty("properties");
+        Assert.Equal("boolean", envelope.GetProperty("resend").GetProperty("type").GetString());
         Assert.True(root.GetProperty("x-job-events").GetProperty("UnmatchedScan").GetProperty("queries").TryGetProperty("replay", out _));
     }
 

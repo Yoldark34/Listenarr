@@ -67,7 +67,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
 
         public ChannelReader<UnmatchedScanJob> Reader => _channel.Reader;
 
-        public async Task<UnmatchedScanStartResult> EnqueueAsync(string rootFolderPath, Guid jobExternalId, JobEventOrigin? origin = null)
+        public async Task<UnmatchedScanStartResult> EnqueueAsync(string rootFolderPath, Guid jobExternalId, JobEventOrigin? origin = null, bool resend = false)
         {
             if (jobExternalId == Guid.Empty)
                 throw new ArgumentException("A job external id cannot be empty.", nameof(jobExternalId));
@@ -80,14 +80,21 @@ namespace Listenarr.Application.Audiobooks.Jobs
             // same moment (two tabs, a resend) under different ids would otherwise both run
             lock (_enqueueGate)
             {
-                // The same start sent again (a retry after a reload): the job it already led to
+                // The id of a scan the server holds, its own or one a joining start left: answered by what became
+                // of that scan and by whether this is the first send or a resend (see AnswerKnownJob)
                 if (_jobIdByJobExternalId.TryGetValue(jobExternalId, out var knownUnmatchedScanJobId)
                     && _jobs.TryGetValue(knownUnmatchedScanJobId, out var knownUnmatchedScanJob))
-                    return SameFolderJob(knownUnmatchedScanJob, jobExternalId, rootFolderPath, rootSemantics);
+                    return AnswerKnownJob(knownUnmatchedScanJob, jobExternalId, rootFolderPath, rootSemantics, resend);
 
                 // Canceled, failed, replaced or expired already: that outcome stands, so no job is made nor joined
                 if (_records.TryGet(jobExternalId, out var record) && record != null)
                     throw new UnmatchedScanJobEndedException(jobExternalId, record);
+
+                // Nothing is known of the id: a resend means its first send never arrived, so this one is the first
+                if (resend)
+                    _logger.LogInformation(
+                        "The resent start of {JobExternalId} finds nothing of its first send, which never arrived: it is handled as the first send",
+                        jobExternalId);
 
                 // A queued or running job of the same folder (another tab or browser started it): this
                 // start joins it. Checked under its lock, so never on a status a cancel or its end is
@@ -110,6 +117,9 @@ namespace Listenarr.Application.Audiobooks.Jobs
                                     RootFolderPath: candidateJob.RootFolderPath,
                                     StartedAt: candidateJob.EnqueuedAt),
                                 origin);
+                        // The joining start's id is kept as an id of the scan it joined, so its resend is answered
+                        // with that scan, or with how it ended, and never starts another one
+                        KeepJoinedId(candidateJob, jobExternalId);
                         _logger.LogInformation(
                             "A new unmatched scan of {Path} joins job {JobId}, which already scans it",
                             rootFolderPath,
@@ -229,27 +239,6 @@ namespace Listenarr.Application.Audiobooks.Jobs
             }
 
             return blocker == null ? null : new UnmatchedScanBlocker(blocker.RootFolderPath, blocker.EnqueuedAt);
-        }
-
-        // The same start again: its own job, started unless it still waits behind another one
-        private UnmatchedScanStartResult SameFolderJob(
-            UnmatchedScanJob unmatchedScanJob,
-            Guid jobExternalId,
-            string rootFolderPath,
-            FileSystemPathSemantics? rootSemantics)
-        {
-            if (!AreEquivalentPaths(unmatchedScanJob.RootFolderPath, rootFolderPath, rootSemantics))
-                throw new UnmatchedScanJobExternalIdConflictException(jobExternalId);
-            var blockedBy = unmatchedScanJob.Snapshot().Status == UnmatchedScanStatus.Queued
-                ? FindBlockerAhead(unmatchedScanJob)
-                : null;
-            var known = unmatchedScanJob.Snapshot();
-            return new UnmatchedScanStartResult(
-                unmatchedScanJob.JobExternalId,
-                blockedBy == null ? UnmatchedScanStartOutcome.Started : UnmatchedScanStartOutcome.Queued,
-                blockedBy,
-                known.Actors,
-                known.LatestEventId);
         }
 
         // By the job's own Id: for the tests only (the worker holds its job, a client names it by its

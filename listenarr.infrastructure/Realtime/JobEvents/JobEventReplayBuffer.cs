@@ -71,19 +71,30 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
                     || (range.Until is { } until && until.Count > LatestCount)))
                 return JobEventReplayResult.Refused(JobEventReplayError.InvalidRanges);
 
-            var counts = new SortedSet<long>();
+            // Both refusals come from the ids alone, before any event is gathered: a range of millions of events costs
+            // a sum, not a list
             long asked = 0;
+            var oldestAsked = long.MaxValue;
             foreach (var (after, until) in parsed)
             {
                 var lastCount = until is { } closing ? closing.Count - 1 : LatestCount;
-                asked += Math.Max(0, lastCount - after.Count);
-                for (var count = after.Count + 1; count <= lastCount; count++) counts.Add(count);
-                if (asked > limits.EventReplayLimit)
-                    return JobEventReplayResult.Refused(JobEventReplayError.ReplayLimitExceeded);
+                var inRange = Math.Max(0, lastCount - after.Count);
+                asked += inRange;
+                if (inRange > 0) oldestAsked = Math.Min(oldestAsked, after.Count + 1);
             }
 
-            if (counts.Count > 0 && counts.Min < _firstCount)
+            if (asked > limits.EventReplayLimit)
+                return JobEventReplayResult.Refused(JobEventReplayError.ReplayLimitExceeded);
+            if (oldestAsked < _firstCount)
                 return JobEventReplayResult.Refused(JobEventReplayError.EventsUnavailable);
+            // At most the limit: what is asked now is held
+            var counts = new SortedSet<long>();
+            foreach (var (after, until) in parsed)
+            {
+                var lastCount = until is { } closing ? closing.Count - 1 : LatestCount;
+                for (var count = after.Count + 1; count <= lastCount; count++) counts.Add(count);
+            }
+
             var buffered = counts.Select(count => _events[(int)(count - _firstCount)]).ToList();
             return buffered.Any(entry => entry.Lost)
                 ? JobEventReplayResult.Refused(JobEventReplayError.EventsUnavailable)

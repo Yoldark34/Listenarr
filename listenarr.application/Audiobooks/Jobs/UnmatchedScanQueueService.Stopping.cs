@@ -34,6 +34,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
             return StopOrRecord(jobExternalId, UnmatchedScanStatus.Canceled, null, null, origin);
         }
 
+        // Throws UnmatchedScanNotParticipantException for an active scan the origin neither started nor joined
         public string Fail(Guid jobExternalId, string reason, JobEventOrigin? origin = null)
         {
             PurgeExpired();
@@ -66,6 +67,10 @@ namespace Listenarr.Application.Audiobooks.Jobs
                     // Only an active job is stopped, and once: so it is announced once, the only
                     // event of its stop
                     if (!UnmatchedScanStatus.IsActive(unmatchedScanJob.Status)) return unmatchedScanJob.Status;
+                    // Only a participant fails an active scan: a mistake or a stranger changes nothing. A cancel is open
+                    // to every browser (the Jobs page asks first)
+                    if (status == UnmatchedScanStatus.Failed && !unmatchedScanJob.IsParticipantLocked(origin))
+                        throw new UnmatchedScanNotParticipantException(jobExternalId);
                     // The hour of retention starts now, although a scan that can't be interrupted (a
                     // directory listing) may still run past it: the worker's late writes are dropped
                     // (UpdateJob ignores a job the queue no longer has, and one stopped here)
@@ -108,7 +113,8 @@ namespace Listenarr.Application.Audiobooks.Jobs
                     null,
                     errorReason,
                     UtcNow,
-                    UnmatchedScanActors.None with { LastChangeBy = origin }));
+                    UnmatchedScanActors.None with { LastChangeBy = origin }),
+                beforeStart: true);
             _logger.LogInformation("Recorded unmatched scan {JobExternalId} as {Status} before its job existed", jobExternalId, status);
         }
     }

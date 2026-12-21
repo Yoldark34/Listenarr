@@ -29,9 +29,11 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
         IJobEventSender sender,
         IEnumerable<IJobEventSentObserver> observers,
         ILogger<JobEventSendingService> logger,
-        JobEventLimits? limits = null) : BackgroundService
+        JobEventLimits? limits = null,
+        TimeProvider? clock = null) : BackgroundService
     {
         private readonly JobEventLimits _limits = limits ?? new JobEventLimits();
+        private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
@@ -55,7 +57,7 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
             {
                 try
                 {
-                    await sender.SendAsync(jobEvent, stoppingToken);
+                    await SendWithinTimeoutAsync(jobEvent, stoppingToken);
                     return true;
                 }
                 catch (Exception sendException) when (
@@ -70,7 +72,7 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
                         jobEvent.EventName,
                         attempt,
                         _limits.SendAttempts);
-                    if (attempt < _limits.SendAttempts) await Task.Delay(_limits.SendRetryDelay, stoppingToken);
+                    if (attempt < _limits.SendAttempts) await Task.Delay(_limits.SendRetryDelay, _clock, stoppingToken);
                 }
             }
 
@@ -80,6 +82,22 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
                 jobEvent.EventName,
                 _limits.SendAttempts);
             return false;
+        }
+
+        // A send that does not finish in time is a failed attempt (retried, then dropped): one stuck connection must not
+        // stall the events of every type behind it. The sender is told to stop; one that ignores its token is
+        // left behind (and its late failure observed), since the loop must not wait for it
+        private async Task SendWithinTimeoutAsync(JobEvent jobEvent, CancellationToken stoppingToken)
+        {
+            using var attemptLimit = new CancellationTokenSource(_limits.SendTimeout, _clock);
+            using var attemptToken = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, attemptLimit.Token);
+            var send = sender.SendAsync(jobEvent, attemptToken.Token);
+            _ = send.ContinueWith(
+                abandoned => _ = abandoned.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            await send.WaitAsync(attemptToken.Token);
         }
 
         private void NotifyObservers(JobEvent jobEvent)

@@ -77,8 +77,10 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
             if (status == UnmatchedScanStatus.Completed)
                 Assert.True(queue.TryGetLastJobForPath(RootFolderPath, out _));
 
-            // Nothing was remembered: sending the same start again returns the job, it is not refused
-            Assert.Equal(jobExternalId, (await queue.EnqueueAsync(RootFolderPath, jobExternalId)).JobExternalId);
+            // The cancel changed nothing: a resent start is told how the job ended
+            var ended = await Assert.ThrowsAsync<UnmatchedScanJobEndedException>(
+                () => queue.EnqueueAsync(RootFolderPath, jobExternalId, resend: true));
+            Assert.Equal(status, ended.Record.Status);
         }
 
         [Fact]
@@ -93,15 +95,17 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
         }
 
         [Fact]
-        public async Task EnqueueAsync_ACanceledJobsExternalIdAgain_ReturnsThatJobNotARefusal()
+        public async Task EnqueueAsync_ACanceledJobsExternalIdAgain_IsToldItWasCanceled_OnAResend()
         {
             var queue = CreateQueue();
             var jobExternalId = Guid.NewGuid();
             await queue.EnqueueAsync(RootFolderPath, jobExternalId);
             queue.Cancel(jobExternalId);
 
-            // The job is known under that id: the idempotent retry still gets it
-            Assert.Equal(jobExternalId, (await queue.EnqueueAsync(RootFolderPath, jobExternalId)).JobExternalId);
+            // The job is known under that id: the resend is told how it ended, not answered as a start
+            var ended = await Assert.ThrowsAsync<UnmatchedScanJobEndedException>(
+                () => queue.EnqueueAsync(RootFolderPath, jobExternalId, resend: true));
+            Assert.Equal(UnmatchedScanStatus.Canceled, ended.Record.Status);
         }
 
         [Fact]

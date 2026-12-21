@@ -57,8 +57,6 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
 
         [Theory]
         [InlineData(UnmatchedScanStatus.Queued)]
-        [InlineData(UnmatchedScanStatus.Completed)]
-        [InlineData(UnmatchedScanStatus.Failed)]
         public async Task EnqueueAsync_SameUUIDAndFolderAgain_ReturnsTheSameJobWithoutRunningItTwice(string status)
         {
             var queue = CreateQueue();
@@ -103,7 +101,9 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
 
             Assert.Equal(runningExternalId, runsAs);
             Assert.Equal(1, QueuedCount(queue));
-            Assert.False(queue.TryFindJob(joiningExternalId, out _));
+            // The joining start's id is kept as an id of the scan it joined
+            Assert.True(queue.TryFindJob(joiningExternalId, out var found));
+            Assert.Equal(runningExternalId, found!.JobExternalId);
         }
 
         // Pins the join loop's check of the candidate's status under the job's lock, against a write to

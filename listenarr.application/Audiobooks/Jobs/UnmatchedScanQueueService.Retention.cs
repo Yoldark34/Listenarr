@@ -93,6 +93,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
                 if (!_jobs.TryRemove(KeyValuePair.Create(unmatchedScanJob.Id, unmatchedScanJob))) return;
                 _jobIdByJobExternalId.TryRemove(
                     KeyValuePair.Create(unmatchedScanJob.JobExternalId, unmatchedScanJob.Id));
+                List<Guid> joinedIds;
                 // Told in the same step as the record, so what the announcer tells is what a status
                 // answers. Only a drop the page can't see coming: a failed or canceled job's end was announced.
                 // The server made the change itself, so the event has no triggeredBy
@@ -108,9 +109,17 @@ namespace Listenarr.Application.Audiobooks.Jobs
                             new UnmatchedScanJobChange(unmatchedScanJob.JobExternalId, record.Status, record.ReplacedBy, End: end),
                             null);
                     record = record with { Actors = unmatchedScanJob.ActorsLocked(), LatestEventId = unmatchedScanJob.LatestEventId, End = end };
+                    joinedIds = unmatchedScanJob.JoinedIdsLocked();
                 }
 
                 _records.Add(unmatchedScanJob.JobExternalId, record);
+                // Each joined id gets the same record, naming the scan whose end it is: the id keeps answering what
+                // became of the scan it joined. They count in the records' cap like any record
+                foreach (var joinedId in joinedIds)
+                {
+                    _jobIdByJobExternalId.TryRemove(KeyValuePair.Create(joinedId, unmatchedScanJob.Id));
+                    _records.Add(joinedId, record with { ScanJobExternalId = unmatchedScanJob.JobExternalId });
+                }
             }
         }
 

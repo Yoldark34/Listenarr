@@ -108,7 +108,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
         // sent to clients name the job by it (jobExternalId, the same name in the JSON and the front
         // end); the server keys its jobs by Id. The id of the start that created the job: a job has
         // one. A start of its folder while it runs joins it and is answered with this id; the joining
-        // start's own id is recorded nowhere
+        // start's own id is kept as a joined id of this job
         public Guid JobExternalId { get; init; }
 
         // Who started it (the browser id and the tab's session id the start's command carried); null for a
@@ -117,6 +117,10 @@ namespace Listenarr.Application.Audiobooks.Jobs
         // Set at its creation: it waits behind another scan. Told with the worker's taking it, so a page can
         // say it was "settled automatically" when nobody answered "Queue my scan"
         public bool WaitedBehindAnotherScan { get; init; }
+        // The joined ids a job keeps at most (see JoinedIds): a page joins a scan a few times, so this only stops a
+        // client from growing the server memory by joining one running scan with endless ids
+        internal const int MaxJoinedIds = 100;
+
         // The starts that joined it, each once. Under the job's lock, like the fields below
         private readonly List<JobEventOrigin> _joinedBy = [];
         internal JobEventOrigin? AcknowledgedBy { get; set; }
@@ -125,6 +129,22 @@ namespace Listenarr.Application.Audiobooks.Jobs
         // The latest of its events that reached SignalR (one dropped after its retries is not counted)
         internal JobEventId? LatestEventId { get; set; }
 
+        // The external ids of the starts that joined it (never its own): kept as long as the job, and found like its own
+        // id (see UnmatchedScanQueueService). Under the job's lock
+        private readonly List<Guid> _joinedIds = [];
+
+        // True when the id is kept: there is room (MaxJoinedIds), or it already is. Called under the job's lock
+        internal bool TryAddJoinedId(Guid joinedId)
+        {
+            if (_joinedIds.Contains(joinedId)) return true;
+            if (_joinedIds.Count >= MaxJoinedIds) return false;
+            _joinedIds.Add(joinedId);
+            return true;
+        }
+
+        // Called under the job's lock
+        internal List<Guid> JoinedIdsLocked() => _joinedIds.ToList();
+
         // True when the origin was not there yet. Called under the job's lock
         internal bool AddJoinedBy(JobEventOrigin joiningOrigin)
         {
@@ -132,6 +152,12 @@ namespace Listenarr.Application.Audiobooks.Jobs
             _joinedBy.Add(joiningOrigin);
             return true;
         }
+
+        // The browser and tab that started it, or one that joined it, compared by both ids as joinedBy is. A job no
+        // browser started (the old endpoint's) has no origin, and only a sender with none matches it. Called under the
+        // job's lock
+        internal bool IsParticipantLocked(JobEventOrigin? sender) =>
+            Equals(Origin, sender) || (sender != null && _joinedBy.Contains(sender));
 
         // Called under the job's lock
         internal UnmatchedScanActors ActorsLocked() => new(Origin, _joinedBy.ToList(), AcknowledgedBy, LastChangeBy);
