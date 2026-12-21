@@ -19,7 +19,15 @@
   <div data-modal-footer="true" class="modal-footer">
     <div class="modal-footer-left">
       <slot name="left">
-        <button v-if="showCancel" type="button" class="cancel-button btn" @click="$emit('cancel')">
+        <button
+          v-if="showCancel"
+          type="button"
+          class="cancel-button btn"
+          :disabled="disabled"
+          :title="disabled ? disabledReason : undefined"
+          :aria-describedby="waitingReason ? reasonId : undefined"
+          @click="$emit('cancel')"
+        >
           <PhX />
           {{ cancelLabel }}
         </button>
@@ -43,34 +51,50 @@
         <button
           v-if="showSave"
           type="button"
-          class="btn btn-primary"
+          class="btn"
+          :class="saveDanger ? 'btn-danger' : 'btn-primary'"
           @click="$emit('save')"
-          :disabled="saving"
+          :disabled="saving || disabled"
+          :title="disabled ? disabledReason : undefined"
+          :aria-describedby="waitingReason ? reasonId : undefined"
         >
           <PhSpinner v-if="saving" class="ph-spin" />
-          <PhCheck v-else />
+          <component :is="saveIcon" v-else />
           {{ saving ? saveLabelLoading : saveLabel }}
         </button>
       </slot>
     </div>
+    <span v-if="waitingReason" :id="reasonId" class="visually-hidden">{{ waitingReason }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed, useId, type Component, type PropType } from 'vue'
 import { PhX, PhSpinner, PhGear, PhCheck } from '@phosphor-icons/vue'
 
-defineProps({
+const props = defineProps({
   showCancel: { type: Boolean, default: false },
   showTest: { type: Boolean, default: false },
   showSave: { type: Boolean, default: false },
   testing: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
+  // Both buttons wait for something (the reason is their title: a disabled button says why)
+  disabled: { type: Boolean, default: false },
+  disabledReason: { type: String, default: undefined },
+  // The save destroys or stops something: red instead of the primary colour
+  saveDanger: { type: Boolean, default: false },
+  // The save button's icon: a check, or what the action does (a stop for a cancel)
+  saveIcon: { type: Object as PropType<Component>, default: PhCheck },
   cancelLabel: { type: String, default: 'Cancel' },
   testLabel: { type: String, default: 'Test' },
   testLabelLoading: { type: String, default: 'Testing...' },
   saveLabel: { type: String, default: 'Save' },
   saveLabelLoading: { type: String, default: 'Saving...' },
 })
+
+// What the waiting buttons are described by, for screen readers (a disabled button takes no focus)
+const reasonId = `modal-footer-reason-${useId()}`
+const waitingReason = computed(() => (props.disabled ? props.disabledReason : undefined))
 </script>
 
 <style scoped>
