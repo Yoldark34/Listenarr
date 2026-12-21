@@ -25,6 +25,8 @@
     :confirm-label="ended ? endedOffer : 'Follow its results'"
     cancel-label="Close"
     size="md"
+    :disabled="isRevealing"
+    disabled-reason="The scan's results are shown in a moment"
     data-testid="scan-running-modal"
     @confirm="onConfirm"
     @cancel="onCancel"

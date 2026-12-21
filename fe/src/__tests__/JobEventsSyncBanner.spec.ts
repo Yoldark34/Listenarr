@@ -15,8 +15,8 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
-import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import JobEventsSyncBanner from '@/components/ui/JobEventsSyncBanner.vue'
 
 const inSync = { outOfSync: false, trying: null }
@@ -85,5 +85,67 @@ describe('the message that the jobs could not be synced', () => {
 
     // Not out of sync yet: the first tries are quiet
     expect(banner.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  // The banner's text wraps on a narrow screen, so its height is not a constant: the page below it
+  // starts where it ends, and is told how high it is
+  describe('its height', () => {
+    let observers: Array<{ callback: () => void; target: Element | null }>
+    let height = 38
+
+    beforeEach(() => {
+      observers = []
+      height = 38
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          target: Element | null = null
+          constructor(private callback: () => void) {
+            observers.push(this as unknown as (typeof observers)[number])
+          }
+          observe(target: Element) {
+            this.target = target
+          }
+          disconnect() {
+            this.target = null
+          }
+          unobserve() {}
+        },
+      )
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height)
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    const heights = (banner: ReturnType<typeof show>) =>
+      (banner.emitted('height') ?? []).map(([value]) => value)
+
+    it('tells how high it is when it shows', async () => {
+      height = 38
+
+      const banner = show(gaveUp)
+      await flushPromises()
+
+      expect(heights(banner)).toEqual([38])
+    })
+
+    it('tells it again when its text wraps onto more lines', async () => {
+      const banner = show(gaveUp)
+      await flushPromises()
+
+      height = 96
+      observers.forEach((observer) => observer.callback())
+
+      expect(heights(banner)).toEqual([38, 96])
+    })
+
+    it('tells it is gone, with no height, once the tab is in sync again', async () => {
+      const banner = show(gaveUp)
+      await flushPromises()
+
+      await banner.setProps({ status: inSync as never })
+      await flushPromises()
+
+      expect(heights(banner).at(-1)).toBe(0)
+    })
   })
 })

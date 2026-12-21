@@ -34,6 +34,8 @@
         show-cancel
         show-save
         :saving="confirming"
+        :disabled="disabled"
+        :disabled-reason="disabledReason"
         :save-danger="danger"
         :save-icon="confirmIcon"
         :cancel-label="cancelLabel"
@@ -63,6 +65,9 @@ withDefaults(
     cancelLabel?: string
     size?: 'sm' | 'md' | 'lg'
     confirming?: boolean
+    // Both buttons wait for something, the reason as their title
+    disabled?: boolean
+    disabledReason?: string
     // The confirm destroys or stops something: shown as a danger action (red), a plain one is the
     // primary action
     danger?: boolean
@@ -79,6 +84,8 @@ withDefaults(
     cancelLabel: 'Cancel',
     size: 'sm',
     confirming: false,
+    disabled: false,
+    disabledReason: undefined,
     danger: false,
     confirmIcon: PhCheck,
   },

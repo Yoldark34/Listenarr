@@ -88,11 +88,16 @@ export async function catchUpType(
     return
   }
   state.busy = 'catchUp'
+  const epoch = ctx.epoch()
+  // Stopped, or taken over by a resync (the server dropped events while the replay was on its way): the
+  // type is no longer this catch-up's, and what it fetched is older than what the resync fetches
+  const overtaken = () => ctx.epoch() !== epoch || state.busy !== 'catchUp'
   let replayed: JobEventEnvelope[]
   try {
     replayed = (await ctx.ask<ReplayAnswer>(state.jobType, 'replay', { ranges: plan.ranges }))
       .events
   } catch (error) {
+    if (overtaken()) return
     state.busy = null
     const refusal = error instanceof JobEventRequestError ? error.code : null
     const reason =
@@ -103,6 +108,7 @@ export async function catchUpType(
     await ctx.resync(state, reason)
     return
   }
+  if (overtaken()) return
   // What came while the replay was on its way is played after it, in id order
   const events = [...replayed, ...drain(state)]
   state.busy = null

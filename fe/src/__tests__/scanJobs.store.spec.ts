@@ -26,6 +26,7 @@ const service = vi.hoisted(() => ({
   stop: vi.fn(),
   command: vi.fn(),
   query: vi.fn(),
+  requestResync: vi.fn(),
 }))
 vi.mock('@/services/jobEvents', () => ({ getJobEventService: () => service }))
 vi.mock('@/services/jobEvents/jobEventIdentity', () => ({
@@ -38,6 +39,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 const rootFolders = vi.hoisted(() => ({
   folders: [] as Array<{ id: number; name: string; path: string }>,
+  loadFailed: false,
   load: vi.fn(),
 }))
 vi.mock('@/stores/rootFolders', () => ({ useRootFoldersStore: () => rootFolders }))
@@ -56,6 +58,7 @@ describe('the scan jobs of the app', () => {
     sessionStorage.clear()
     vi.clearAllMocks()
     rootFolders.folders = [{ id: 1, name: 'Incoming', path: '/incoming' }]
+    rootFolders.loadFailed = false
     rootFolders.load.mockImplementation(async () => undefined)
     auth.user.authenticated = true
   })
@@ -128,6 +131,77 @@ describe('the scan jobs of the app', () => {
     expect(service.query).toHaveBeenCalledWith('UnmatchedScan', 'list', {})
     expect(answer.latestEventId).toBe(`${BOOT}-1`)
     expect(store.jobs).toHaveLength(1)
+  })
+
+  // The root folders store answers a failed load with an empty list: the scans of a list fetched with no
+  // folder would all be dropped, and the resync would count as a success
+  it('fails the sync, and keeps the scans it has, when the root folders could not be loaded', async () => {
+    rootFolders.folders = []
+    rootFolders.load.mockImplementation(async () => {
+      rootFolders.loadFailed = true
+    })
+    service.query.mockResolvedValue({
+      jobs: [],
+      latestEventId: null,
+      bootTimestamp: BOOT,
+      eventReplayLimit: 300,
+    })
+    const store = useScanJobsStore()
+
+    await expect(registeredHandler().resync()).rejects.toThrow('root folders')
+
+    expect(service.query).not.toHaveBeenCalled()
+    expect(store.jobs).toHaveLength(0)
+    expect(store.synced).toBe(true)
+  })
+
+  it('loads the root folders again for an event of a folder another browser added', async () => {
+    rootFolders.load.mockImplementation(async () => {
+      rootFolders.folders = [
+        { id: 1, name: 'Incoming', path: '/incoming' },
+        { id: 3, name: 'Music', path: '/music' },
+      ]
+    })
+    const store = useScanJobsStore()
+
+    registeredHandler().applyEvent({
+      jobType: 'UnmatchedScan',
+      jobExternalId: 'scan-m',
+      eventId: `${BOOT}-0`,
+      triggeredBy: null,
+      origin: { browserId: 'browser-other', sessionId: 'tab-x' },
+      lastChangeBy: null,
+      payload: {
+        status: 'Queued',
+        rootFolderPath: '/music',
+        startedAt: '2026-12-14T10:00:00Z',
+        joinedBy: [],
+        acknowledgedBy: null,
+      },
+    })
+
+    await vi.waitFor(() => expect(store.jobs).toHaveLength(1))
+    expect(store.jobs[0]).toMatchObject({ jobExternalId: 'scan-m', rootFolderId: 3 })
+    expect(rootFolders.load).toHaveBeenCalledOnce()
+  })
+
+  it('tells the service to resync when it could not learn a scan', async () => {
+    service.query.mockRejectedValue(new Error('list down'))
+    useScanJobsStore()
+
+    registeredHandler().applyEvent({
+      jobType: 'UnmatchedScan',
+      jobExternalId: 'scan-x',
+      eventId: `${BOOT}-5`,
+      triggeredBy: null,
+      origin: null,
+      lastChangeBy: null,
+      payload: { status: 'Processing' },
+    })
+
+    await vi.waitFor(() =>
+      expect(service.requestResync).toHaveBeenCalledWith('UnmatchedScan', expect.any(String)),
+    )
   })
 
   it('sends its commands through the service, for its type', async () => {

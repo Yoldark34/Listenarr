@@ -199,15 +199,21 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     page,
     api,
   }) => {
-    // The page reconnects after its own delay, then catches up
-    test.setTimeout(90_000)
+    // The page reconnects after its own delay, which its clock moves, then catches up
+    await page.clock.install()
     await api.stubLibraryImportScanJob(incoming.id, 'scan-a')
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
+    const hub = api.hubOf(page)
+    const connectionsBefore = hub.totalConnections()
+    await pauseClock(page)
 
     await api.jobEvents.restart()
+    await runClockUntil(page, () => hub.totalConnections() > connectionsBefore)
+    // Reconnected: its catch-up and resync run on the page clock too, so it runs again
+    await page.clock.resume()
 
-    await expect(page.locator('[data-scan-status="running"]')).toHaveCount(0, { timeout: 60_000 })
+    await expect(page.locator('[data-scan-status="running"]')).toHaveCount(0, jobEnd)
     await expect(page.getByTestId('scan-button')).toBeEnabled()
     await api.gotoSynced(page, '/jobs')
     await expect(page.getByTestId('job-row')).toHaveCount(0)

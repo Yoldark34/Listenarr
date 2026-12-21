@@ -420,6 +420,19 @@ export class JobEventServer {
       this.note('replayJobEvents', request, {})
       if (this.replayRefusedWith)
         return { statusCode: 410, body: { code: this.replayRefusedWith, message: 'No replay' } }
+      // As the server: ids of an earlier boot can't be replayed (counts start again at a restart), so the
+      // page resyncs
+      const ranges: { after: string; until?: string }[] = payload.ranges ?? []
+      const bootOf = (eventId: string) => Number(eventId.split('-')[0])
+      if (
+        ranges.some((range) =>
+          [range.after, range.until].some((id) => id !== undefined && bootOf(id) !== this.boot),
+        )
+      )
+        return {
+          statusCode: 410,
+          body: { code: 'boot_mismatch', message: 'Those events are from another boot' },
+        }
       return { body: replayedEvents(this.buffer, payload.ranges ?? []) }
     }
     return { statusCode: 400, body: { code: 'unknown_query' } }

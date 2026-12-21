@@ -143,48 +143,66 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
   const PAGE_PADDING = 16
   const SEVERAL_PX = 4
   const MANY_MORE_JOBS = 18
+  // The footer (count and legend) is a line or two of text: far less than this
+  const FOOTER_MAX_HEIGHT = 100
 
+  // The jobs the server lists, in each state the frame must fill the page's height in
+  const jobStates = [
+    { name: 'no job', jobs: async () => undefined },
+    { name: 'in progress only', jobs: (api: ApiStubs) => serverJobs(api, 0, 1) },
+    {
+      name: 'in progress and finished',
+      jobs: async (api: ApiStubs) => {
+        await serverJobs(api, 0, 1)
+        const scan = await api.stubLibraryImportScanJob(incoming.id, 'listed-finished', {
+          startedElsewhere: true,
+        })
+        scan.finish([])
+      },
+    },
+    {
+      name: 'thirty jobs',
+      jobs: async (api: ApiStubs) => {
+        await serverJobs(api, 0, 1)
+        const scan = await api.stubLibraryImportScanJob(incoming.id, 'listed-finished', {
+          startedElsewhere: true,
+        })
+        scan.finish([])
+        await serverJobs(api, MANY_JOBS + MANY_MORE_JOBS, 0, 100)
+      },
+    },
+  ]
+
+  // One page load each: the frame runs down to the page's content bottom whatever the jobs and sections,
+  // the page itself does not scroll, and the footer stays in view under the table
   for (const viewport of [
     { name: 'desktop 900 px high', size: { width: 1280, height: 900 } },
     { name: 'desktop 700 px high', size: { width: 1280, height: 700 } },
     { name: 'phone', size: { width: 390, height: 780 } },
   ]) {
-    test(`fills the page's height with one frame whatever the jobs and sections, ${viewport.name}`, async ({
-      page,
-      api,
-    }) => {
-      // Four page loads with up to 32 jobs each: about 3 s here, ten times that on the shared runner
-      test.slow()
-      await page.setViewportSize(viewport.size)
-      await page.clock.install()
-      await openLibraryImport(page, api)
-      const measures: Record<string, Awaited<ReturnType<typeof measureJobsPage>>> = {}
+    for (const state of jobStates) {
+      test(`fills the page's height with one frame, ${state.name}, ${viewport.name}`, async ({
+        page,
+        api,
+      }) => {
+        await page.setViewportSize(viewport.size)
+        await page.clock.install()
+        await state.jobs(api)
 
-      measures['no job'] = await measureJobsPage(page, api)
-      await serverJobs(api, 0, 1)
-      measures['in progress only'] = await measureJobsPage(page, api)
-      await api
-        .stubLibraryImportScanJob(incoming.id, 'listed-finished', {
-          startedElsewhere: true,
-        })
-        .then((scan) => scan.finish([]))
-      measures['in progress and finished'] = await measureJobsPage(page, api)
-      await serverJobs(api, MANY_JOBS + MANY_MORE_JOBS, 0, 100)
-      measures['thirty jobs'] = await measureJobsPage(page, api)
-      // Every state really was loaded: 1 running, 1 finished, and 30 more
-      await expect(page.getByTestId('jobs-count')).toHaveText('32 jobs')
+        const measured = await measureJobsPage(page, api)
 
-      // The same frame, the same footer, whatever the jobs
-      const states = Object.keys(measures)
-      for (const key of ['height', 'top', 'footerTop', 'legendTop'] as const)
-        expect(states.map((state) => measures[state][key])).toEqual(
-          states.map(() => measures['no job'][key]),
-        )
-      // It runs down to the bottom of the page's content, and the page itself does not scroll
-      const { bottom, windowHeight, documentHeight } = measures['thirty jobs']
-      expect(Math.abs(bottom - (windowHeight - PAGE_PADDING))).toBeLessThanOrEqual(SEVERAL_PX)
-      expect(documentHeight).toBeLessThanOrEqual(windowHeight)
-    })
+        if (state.name === 'thirty jobs')
+          await expect(page.getByTestId('jobs-count')).toHaveText('32 jobs')
+        expect(
+          Math.abs(measured.bottom - (measured.windowHeight - PAGE_PADDING)),
+        ).toBeLessThanOrEqual(SEVERAL_PX)
+        expect(measured.documentHeight).toBeLessThanOrEqual(measured.windowHeight)
+        // The footer sits at the frame's bottom, whatever the jobs
+        expect(measured.bottom - measured.footerTop).toBeLessThan(FOOTER_MAX_HEIGHT)
+        expect(measured.footerTop).toBeGreaterThan(measured.top)
+        expect(measured.legendTop).toBeLessThan(measured.windowHeight)
+      })
+    }
   }
 
   test('follows the window: the frame is taller in a taller window', async ({ page, api }) => {

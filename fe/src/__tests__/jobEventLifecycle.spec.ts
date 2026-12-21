@@ -82,4 +82,48 @@ describe('job events: starting and stopping the service', () => {
     expect(t.handler.resync).toHaveBeenCalledOnce()
     expect(t.sentQueries.filter(({ query }) => query === 'latest')).toHaveLength(1)
   })
+
+  // A hidden tab may miss events (the browser throttles it): shown again, it catches up at once, not at
+  // the next periodic check
+  describe('a tab shown again', () => {
+    const showTab = (t: ReturnType<typeof setUpService>) => {
+      t.setVisible(true)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    it('catches up on the events it missed when it becomes visible', async () => {
+      const t = setUpService()
+      await t.startSyncedAt(4)
+      t.answerQuery('replay', () => ({ events: [envelope(5)] }))
+
+      showTab(t)
+      await t.settle()
+
+      expect(t.sentQueries.filter(({ query }) => query === 'replay')).toHaveLength(1)
+      expect(t.applied.map(({ eventId }) => eventId)).toEqual([`${BOOT}-5`])
+    })
+
+    it('does nothing when the tab becomes hidden', async () => {
+      const t = setUpService()
+      await t.startSyncedAt(4)
+
+      t.setVisible(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await t.settle()
+
+      expect(t.sentQueries).toHaveLength(0)
+    })
+
+    it('stops listening once the service is stopped', async () => {
+      const t = setUpService()
+      await t.startSyncedAt(4)
+      t.service.stop()
+      t.sentQueries.length = 0
+
+      showTab(t)
+      await t.settle()
+
+      expect(t.sentQueries).toHaveLength(0)
+    })
+  })
 })

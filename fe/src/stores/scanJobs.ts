@@ -48,6 +48,8 @@ export const useScanJobsStore = defineStore('scanJobs', () => {
         rootFolders.folders.find((folder) => folderPathKey(folder.path) === folderPathKey(path)),
       ),
     folderOfId: (id) => folderRef(rootFolders.folders.find((folder) => folder.id === id)),
+    reloadFolders: () => loadFolders(),
+    requestResync: (reason) => service.requestResync(JOB_TYPE, reason),
     command: (command, payload) => service.command(JOB_TYPE, command, payload),
     query: (query, payload) => service.query(JOB_TYPE, query, payload),
     now: () => Date.now(),
@@ -58,12 +60,18 @@ export const useScanJobsStore = defineStore('scanJobs', () => {
   // A scan names its folder by path: the folders are loaded before the scans are fetched (any page can
   // be the first, and only Library Import loads them otherwise)
   let loadingFolders: Promise<void> | null = null
-  async function ensureFolders() {
-    if (rootFolders.folders.length > 0) return
+  // Loads them (once at a time); rejects when they could not be read, for the store does not tell a failure
+  // from a list with no folder, and a failure must fail the sync, not empty the scans
+  async function loadFolders() {
     loadingFolders ??= rootFolders.load().finally(() => {
       loadingFolders = null
     })
     await loadingFolders
+    if (rootFolders.loadFailed) throw new Error('The root folders could not be loaded')
+  }
+  async function ensureFolders() {
+    if (rootFolders.folders.length > 0) return
+    await loadFolders()
   }
 
   // Whether the scans were fetched at least once: the first fetch is the tab opening, the later ones

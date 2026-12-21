@@ -19,7 +19,13 @@
      stopped trying. Sync now starts a new series of tries; while it runs the button is disabled and the
      tries are counted, with a bar running down to the next one -->
 <template>
-  <div v-if="status.outOfSync" class="job-events-sync-banner" role="alert">
+  <div
+    v-if="status.outOfSync"
+    ref="root"
+    class="job-events-sync-banner"
+    role="alert"
+    :style="{ minHeight: `${SYNC_BANNER_MIN_HEIGHT_PX}px` }"
+  >
     <span class="job-events-sync-text">
       Couldn't sync jobs with the server. What you see may be out of date. Reload the page (F5) if
       this continues.
@@ -45,6 +51,8 @@
 </template>
 
 <script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { SYNC_BANNER_MIN_HEIGHT_PX } from '@/components/ui/jobEventsSyncBannerLayout'
 import type { SyncStatus } from '@/services/jobEvents/jobEventState'
 
 defineProps<{
@@ -53,7 +61,35 @@ defineProps<{
   now: number
 }>()
 
-const emit = defineEmits<{ (event: 'syncNow'): void }>()
+// The banner's height, 0 while it is not shown: its text wraps on a narrow screen, so the page below it
+// starts where it ends
+const emit = defineEmits<{ (event: 'syncNow'): void; (event: 'height', height: number): void }>()
+
+const root = ref<HTMLElement | null>(null)
+let observer: ResizeObserver | null = null
+
+watch(
+  root,
+  (element) => {
+    observer?.disconnect()
+    observer = null
+    if (!element) {
+      emit('height', 0)
+      return
+    }
+    const report = () => emit('height', element.offsetHeight)
+    report()
+    if (typeof ResizeObserver === 'undefined') return
+    observer = new ResizeObserver(report)
+    observer.observe(element)
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  emit('height', 0)
+})
 </script>
 
 <style scoped>
@@ -63,12 +99,12 @@ const emit = defineEmits<{ (event: 'syncNow'): void }>()
   left: 0;
   right: 0;
   z-index: 1002;
-  height: var(--sync-banner-height, 38px);
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0 1rem;
+  gap: 0.25rem 0.75rem;
+  padding: 0.3rem 1rem;
   background: #4a2116;
   border-bottom: 1px solid rgba(255, 183, 77, 0.28);
   color: #ffd8a8;
@@ -76,8 +112,9 @@ const emit = defineEmits<{ (event: 'syncNow'): void }>()
   line-height: 1.3;
 }
 
+/* On a narrow screen the text takes its own lines, and the progress and the button follow */
 .job-events-sync-text {
-  flex: 1;
+  flex: 1 1 16rem;
   min-width: 0;
 }
 
@@ -106,6 +143,7 @@ const emit = defineEmits<{ (event: 'syncNow'): void }>()
 }
 
 .job-events-sync-button {
+  margin-left: auto;
   padding: 0.2rem 0.75rem;
   border: 1px solid currentColor;
   border-radius: 4px;

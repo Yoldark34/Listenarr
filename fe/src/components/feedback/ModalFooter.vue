@@ -19,7 +19,14 @@
   <div data-modal-footer="true" class="modal-footer">
     <div class="modal-footer-left">
       <slot name="left">
-        <button v-if="showCancel" type="button" class="cancel-button btn" @click="$emit('cancel')">
+        <button
+          v-if="showCancel"
+          type="button"
+          class="cancel-button btn"
+          :disabled="disabled"
+          :title="disabled ? disabledReason : undefined"
+          @click="$emit('cancel')"
+        >
           <PhX />
           {{ cancelLabel }}
         </button>
@@ -46,7 +53,8 @@
           class="btn"
           :class="saveDanger ? 'btn-danger' : 'btn-primary'"
           @click="$emit('save')"
-          :disabled="saving"
+          :disabled="saving || disabled"
+          :title="disabled ? disabledReason : undefined"
         >
           <PhSpinner v-if="saving" class="ph-spin" />
           <component :is="saveIcon" v-else />
@@ -67,6 +75,9 @@ defineProps({
   showSave: { type: Boolean, default: false },
   testing: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
+  // Both buttons wait for something (the reason is their title: a disabled button says why)
+  disabled: { type: Boolean, default: false },
+  disabledReason: { type: String, default: undefined },
   // The save destroys or stops something: red instead of the primary colour
   saveDanger: { type: Boolean, default: false },
   // The save button's icon: a check, or what the action does (a stop for a cancel)

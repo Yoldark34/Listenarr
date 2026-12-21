@@ -75,6 +75,8 @@ export interface ServiceContext {
   status: SyncStatus
   // The server's one limit, from its last answer
   replayLimit: { value: number }
+  // Changes at every stop: a request or a series that began before it must not write state after it
+  epoch: () => number
   ask: <T>(jobType: string, query: string, payload: unknown) => Promise<T>
   sleep: (ms: number) => Promise<void>
   tell: (event: JobLocalEvent) => void

@@ -217,10 +217,12 @@ test.describe('Library Import scan tasks (API-stubbed)', () => {
       'folder-unavailable',
     )
     await expect(scanError(page)).toContainText('Folder became unavailable', jobEnd)
-    // Showing the folder again loads its saved results, warnings included
+    // Showing the folder again loads its saved results, warnings included (counted from the switch: the
+    // failed end may have loaded them once more before it, depending on when its event lands)
     await folderSelect(page).selectOption(String(archive.id))
+    const loadsBefore = api.calls('savedWithWarnings').length
     await folderSelect(page).selectOption(String(incoming.id))
-    await expect.poll(() => api.calls('savedWithWarnings').length).toBe(2)
+    await expect.poll(() => api.calls('savedWithWarnings').length).toBeGreaterThan(loadsBefore)
     await expect(scanError(page)).toContainText('Folder became unavailable')
     await expect(page.locator('.scan-warning')).toHaveCount(0)
   })
@@ -479,12 +481,16 @@ test.describe('Library Import scan tasks (API-stubbed)', () => {
       'background-color',
       'rgba(0, 0, 0, 0)',
     )
-    // Not usable meanwhile
-    await modal.getByRole('button', { name: 'Show its results' }).click()
-    await expect(modal).toBeVisible()
+    // Not usable meanwhile: both buttons disabled, saying why
+    for (const name of ['Show its results', 'Close']) {
+      const button = modal.getByRole('button', { name, exact: true })
+      await expect(button).toBeDisabled()
+      await expect(button).toHaveAttribute('title', "The scan's results are shown in a moment")
+    }
 
     await page.clock.runFor(500)
     await expect(line).toHaveCount(0)
+    await expect(modal.getByRole('button', { name: 'Show its results' })).toBeEnabled()
     await modal.getByRole('button', { name: 'Show its results' }).click()
     await expect(modal).toHaveCount(0)
   })
@@ -745,27 +751,36 @@ test.describe('Library Import scan tasks (API-stubbed)', () => {
     page,
     api,
   }) => {
-    // Four scans one after the other: about 3 s here, ten times that on the shared runner
-    test.slow()
     // The page clock: each scan's end is seen at the next status poll, without waiting for it
     await page.clock.install()
     // Signed in: the app's authenticated start restores the session's scans on any page
     await api.stubAccount(signedIn)
-    // The first scan of each folder: the server replaces it when the second one starts
+    await openLibraryImport(page, api)
+    await openHistory(page)
+    // Scans another browser runs, one after the other, each folder shown while its scans end: the tab
+    // follows them through the server's events. The first scan of each folder is replaced by the server
+    // when the second one starts (stale in the tab's history)
+    let seen = 0
+    const lastOfFolder = new Map<number, Awaited<ReturnType<typeof api.stubLibraryImportScanJob>>>()
     for (const [folder, name, items] of [
       [incoming, 'scan-a', []],
       [incoming, 'scan-a2', [incomingBook]],
       [archive, 'scan-b', []],
       [archive, 'scan-b2', []],
     ] as const) {
-      const scan = await api.stubLibraryImportScanJob(folder.id, name)
-      if (name === 'scan-a') await openLibraryImport(page, api)
       if (name === 'scan-b') await folderSelect(page).selectOption(String(archive.id))
       // The last scan ends while nobody sees the results area: it counts on the cog
       if (name === 'scan-b2') await setTabHidden(page, true)
-      await startScan(page, api, name)
+      const scan = await api.stubLibraryImportScanJob(folder.id, name, { startedElsewhere: true })
+      lastOfFolder.get(folder.id)?.replace(name)
+      lastOfFolder.set(folder.id, scan)
       scan.finish([...items])
-      await waitForScanStatus(page, 'done', jobEnd)
+      // The tab saw this scan end: the history has it, finished, newest first
+      await expect(historyLines(page)).toHaveCount(++seen, jobEnd)
+      await expect(historyLines(page).first().getByTestId('job-phase')).toHaveText(
+        'Finished',
+        jobEnd,
+      )
     }
     // The server's saved results of a folder are those of its last completed scan
     await api.stubLibraryImportSavedResults(incoming.id, [incomingBook], 'savedIncomingScanned')

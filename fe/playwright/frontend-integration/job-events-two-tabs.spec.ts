@@ -21,7 +21,6 @@ import { expect, test } from '../support/test.js'
 import {
   cancelScanButton,
   cogButton,
-  folderSelect,
   heldFolderList,
   incoming,
   incomingBook,
@@ -29,6 +28,7 @@ import {
   openHistory,
   openLibraryImport,
   scanError,
+  scanningWheel,
   signedIn,
   startScan,
   stubScanFolders,
@@ -125,10 +125,10 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     const scanRow = otherTab.getByTestId('job-row')
     await expect(scanRow).toContainText('Scanning Incoming', jobEnd)
     await expect(scanRow).not.toContainText('Waiting for you')
-    // A tab opened afterwards does not ask: it is shown the folder before "no question" is checked
+    // A tab opened afterwards does not ask: "no question" is checked once the tab shows the scan of its
+    // folder (the wheel), which it draws only when it knows the scan's state
     const thirdTab = await openTab(page, api, `/library-import?rootFolder=${incoming.id}`)
-    await api.wait('getRootFolders')
-    await expect(folderSelect(thirdTab)).toHaveValue(String(incoming.id))
+    await expect(scanningWheel(thirdTab)).toBeVisible(jobEnd)
     await expect(waitingModal(thirdTab)).toHaveCount(0)
   })
 
@@ -185,34 +185,8 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     })
     await api.gotoSynced(page, '/activity')
     const otherTab = await openTab(page, api, '/activity')
-    const log: string[] = []
-    const t0 = Date.now()
-    for (const [n, t] of [
-      ['A', page],
-      ['B', otherTab],
-    ] as const)
-      t.on('request', (r) => {
-        if (r.url().includes('job-events'))
-          log.push(n + ' ' + (Date.now() - t0) + ' ' + (r.postData() ?? '').slice(20, 70))
-      })
-    log.push('FINISH ' + (Date.now() - t0))
     scan.finish([incomingBook])
     await expect(page.locator(BADGE)).toHaveText('1', jobEnd)
-    await otherTab
-      .locator(BADGE)
-      .waitFor({ timeout: 4000 })
-      .catch(async () => {
-        console.log(
-          'DBGB',
-          log.join(' | '),
-          await page.evaluate(() => document.visibilityState),
-          await otherTab.evaluate(() => document.visibilityState),
-          api.hubOf(page).connections(),
-          api.hubOf(otherTab).connections(),
-          api.hubOf(otherTab).totalConnections(),
-          api.jobEvents.eventCount,
-        )
-      })
     await expect(otherTab.locator(BADGE)).toHaveText('1', jobEnd)
 
     await page.bringToFront()

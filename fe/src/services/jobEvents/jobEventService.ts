@@ -25,7 +25,7 @@ import {
 import { catchUpType } from '@/services/jobEvents/jobEventCatchUp'
 import { compareJobEventIds, parseJobEventId } from '@/services/jobEvents/jobEventId'
 import { startPeriodicCheck } from '@/services/jobEvents/jobEventPeriodicCheck'
-import { resyncOutOfSyncTypes, resyncType } from '@/services/jobEvents/jobEventResync'
+import { forgetSeries, resyncOutOfSyncTypes, resyncType } from '@/services/jobEvents/jobEventResync'
 import {
   JOB_EVENT_OVERFLOW,
   JobEventRequestError,
@@ -60,6 +60,8 @@ export function createJobEventService(deps: JobEventServiceDeps) {
   const status = reactive<SyncStatus>({ outOfSync: false, trying: null })
   const types = new Map<string, TypeState>()
   const replayLimit = { value: DEFAULT_EVENT_REPLAY_LIMIT }
+  // Moves at every stop: what began before it must not write state after it
+  let epoch = 0
   const unsubscribers: Array<() => void> = []
   // The connection to the server, for the local events the stores hear
   let connectionLost = false
@@ -235,16 +237,18 @@ export function createJobEventService(deps: JobEventServiceDeps) {
   // to start after
   // The connection answering while it waits for the latest does not start a second one: its own fetch of
   // everything would absorb the events between the two, told to no store
-  const firstSyncing = new WeakSet<TypeState>()
+  let firstSyncing = new WeakSet<TypeState>()
   async function firstSync(state: TypeState) {
     if (state.busy || firstSyncing.has(state)) return
     firstSyncing.add(state)
+    const startedAtEpoch = epoch
     try {
       const latest = await ask<LatestAnswer>(state.jobType, 'latest', {})
-      replayLimit.value = latest.eventReplayLimit
+      if (startedAtEpoch === epoch) replayLimit.value = latest.eventReplayLimit
     } catch {
       // The resync below asks again, with its retries
     }
+    if (startedAtEpoch !== epoch) return
     firstSyncing.delete(state)
     await resyncType(context, state, 'no event applied yet')
   }
@@ -280,6 +284,7 @@ export function createJobEventService(deps: JobEventServiceDeps) {
     types,
     status,
     replayLimit,
+    epoch: () => epoch,
     ask,
     sleep,
     tell,
@@ -320,18 +325,39 @@ export function createJobEventService(deps: JobEventServiceDeps) {
       }),
       deps.source.onDisconnected(connectionDown),
       startPeriodicCheck(context),
+      listenForTabShown(),
     )
     catchUpAll()
+  }
+
+  // A tab shown again may have missed events while it was hidden: it catches up at once
+  function listenForTabShown(): () => void {
+    if (typeof document === 'undefined') return () => undefined
+    const onVisibilityChange = () => {
+      if (deps.isVisible()) tabShown()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }
 
   // Stopped (the user signed out): what happened meanwhile is not known, so a start syncs from scratch
   function stop() {
     unsubscribers.splice(0).forEach((unsubscribe) => unsubscribe())
     started = false
+    epoch++
+    firstSyncing = new WeakSet()
     for (const state of types.values()) {
+      forgetSeries(state)
       state.last = null
       state.held = []
+      state.known.clear()
+      state.busy = null
+      state.resyncAgain = false
+      state.resyncTimes = []
+      state.outOfSync = false
     }
+    status.outOfSync = false
+    status.trying = null
   }
 
   // The tab shown again: events may have been missed
@@ -349,6 +375,11 @@ export function createJobEventService(deps: JobEventServiceDeps) {
     tabShown,
     // Sync now: a new series of tries for the types that gave up
     syncNow: () => resyncOutOfSyncTypes(context),
+    // A store that doubts its state asks for a new fetch of it
+    requestResync: (jobType: string, reason: string) => {
+      const state = types.get(jobType)
+      if (state) void resyncType(context, state, reason)
+    },
     // Only for tests
     stateOf: (jobType: string) => types.get(jobType),
   }

@@ -17,13 +17,21 @@
 -->
 <!-- The sync banner of this tab, fed by the job event service: shown while the tab is out of sync -->
 <template>
-  <JobEventsSyncBanner :status="status" :now="now" @sync-now="service.syncNow()" />
+  <JobEventsSyncBanner
+    :status="status"
+    :now="now"
+    @sync-now="service.syncNow()"
+    @height="emit('height', $event)"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import JobEventsSyncBanner from '@/components/ui/JobEventsSyncBanner.vue'
 import { getJobEventService } from '@/services/jobEvents'
+
+// The banner's height, for the app to offset the page by
+const emit = defineEmits<{ (event: 'height', height: number): void }>()
 
 const service = getJobEventService()
 const status = service.status

@@ -184,3 +184,24 @@ export async function runClockUntil(page: Page, condition: () => boolean, stepMs
   }
   expect(condition(), 'the condition never held while the page clock ran').toBe(true)
 }
+
+/**
+ * Where the tab's job event service is in its tries to sync, read in the page: `trying.nextTryAt` is set
+ * once the wait before a try began (its timer armed on the page's clock), so a test moves the clock
+ * only then. The module is the one the app runs (the dev server serves it once).
+ */
+export async function syncStatus(page: Page) {
+  return page.evaluate(async () => {
+    const servicePath = '/src/services/jobEvents/index.ts'
+    const { getJobEventService } = (await import(/* @vite-ignore */ servicePath)) as {
+      getJobEventService: () => {
+        status: {
+          outOfSync: boolean
+          trying: { attempt: number; of: number; nextTryAt: number | null } | null
+        }
+      }
+    }
+    const { outOfSync, trying } = getJobEventService().status
+    return { outOfSync, trying: trying ? { ...trying } : null }
+  })
+}

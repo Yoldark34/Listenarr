@@ -16,7 +16,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 
 const service = vi.hoisted(() => ({
@@ -64,5 +64,17 @@ describe('the sync message of the tab', () => {
       'animation-duration: 4000ms',
     )
     vi.useRealTimers()
+  })
+
+  // The app offsets the page by the banner's height, which wraps on a narrow screen
+  it('tells the app how high the banner is', async () => {
+    service.status = reactive({ outOfSync: true, trying: null })
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => 52)
+
+    const message = mount(JobEventsSyncMessage)
+    await flushPromises()
+
+    expect(message.emitted('height')).toEqual([[52]])
+    vi.restoreAllMocks()
   })
 })

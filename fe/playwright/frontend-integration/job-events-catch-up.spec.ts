@@ -26,6 +26,7 @@ import {
   openLibraryImport,
   runClockUntil,
   startScan,
+  syncStatus,
   stubScanFolders,
 } from './support/library-import-scan-helpers.js'
 
@@ -175,19 +176,30 @@ test.describe('a tab that misses the events of the server (API-stubbed)', () => 
     await expect(scanRows(page)).toHaveCount(3, jobEnd)
   })
 
-  // The restart takes a while to be heard: the tab connects again after its own delay
+  // The restart takes a while to be heard: each tab connects again after its own delay, which its clock
+  // moves
   test('resyncs both tabs when the server restarts', async ({ page, api }) => {
-    test.setTimeout(90_000)
     await stubHeldScan(api, 'before')
+    await page.clock.install()
     await api.gotoSynced(page, '/jobs')
-    const otherTab = await openJobsTab(page, api)
+    const otherTab = await openJobsTab(page, api, { clock: true })
     await expect(scanRows(page)).toHaveCount(1, jobEnd)
     await expect(scanRows(otherTab)).toHaveCount(1, jobEnd)
+    const tabs = [page, otherTab].map((tab) => ({
+      tab,
+      hub: api.hubOf(tab),
+      before: api.hubOf(tab).totalConnections(),
+    }))
+    for (const { tab } of tabs) await pauseClock(tab)
 
     await api.jobEvents.restart()
+    for (const { tab, hub, before } of tabs)
+      await runClockUntil(tab, () => hub.totalConnections() > before)
+    // Reconnected: their catch-up and resync run on the page clocks too, so they run again
+    for (const { tab } of tabs) await tab.clock.resume()
 
-    await expect(scanRows(page)).toHaveCount(0, { timeout: 60_000 })
-    await expect(scanRows(otherTab)).toHaveCount(0, { timeout: 60_000 })
+    await expect(scanRows(page)).toHaveCount(0, jobEnd)
+    await expect(scanRows(otherTab)).toHaveCount(0, jobEnd)
   })
 
   test.describe('when the list keeps failing', () => {
@@ -197,7 +209,6 @@ test.describe('a tab that misses the events of the server (API-stubbed)', () => 
       page,
       api,
     }) => {
-      test.setTimeout(90_000)
       await stubHeldScan(api, 'before')
       const tab = await openJobsTab(page, api, { clock: true })
       await expect(scanRows(tab)).toHaveCount(1, jobEnd)
@@ -210,13 +221,28 @@ test.describe('a tab that misses the events of the server (API-stubbed)', () => 
       // A restart makes the tab resync, and the list refuses
       await api.jobEvents.restart()
       await runClockUntil(tab, () => tries() === 1)
-      // The next try comes after the first delay, and the one after it after a longer one
+      // The next try comes after the first delay, and the one after it after a longer one. The tab arms
+      // its timer once it handled the refusal, a moment after the stub noted it: the clock moves only
+      // when the page says it waits for the next try (the stub noting it is not that)
+      const waitsForTry = (attempt: number) => async () => {
+        const { trying } = await syncStatus(tab)
+        return trying?.attempt === attempt && trying.nextTryAt !== null
+      }
+      const attemptOf = async () => (await syncStatus(tab)).trying?.attempt
       for (const [delay, triesBefore] of [
         [RESYNC_FIRST_DELAY_MS, 1],
         [RESYNC_SECOND_DELAY_MS, 2],
       ]) {
-        await tab.clock.runFor(delay - 1)
-        await tab.waitForTimeout(150)
+        await expect.poll(waitsForTry(triesBefore)).toBe(true)
+        // Up to the page's own due time: the step of the clock that saw the refusal may have run past the
+        // moment the page armed its timer, so the try is due within `delay` of now, not `delay` from now
+        const dueAt = (await syncStatus(tab)).trying!.nextTryAt!
+        const now = await tab.evaluate(() => Date.now())
+        expect(dueAt - now).toBeGreaterThan(0)
+        expect(dueAt - now).toBeLessThanOrEqual(delay)
+        await tab.clock.runFor(dueAt - now - 1)
+        // Still waiting for the same try: it did not come early
+        expect(await attemptOf()).toBe(triesBefore)
         expect(tries()).toBe(triesBefore)
         await tab.clock.runFor(1)
         await expect.poll(tries).toBe(triesBefore + 1)
@@ -243,6 +269,28 @@ test.describe('a tab that misses the events of the server (API-stubbed)', () => 
       }
       await expect(banner(tab)).toHaveCount(0)
       await expect(scanRows(tab)).toHaveCount(0)
+    })
+
+    // The message wraps on a narrow screen: the page below it starts where it ends, not under it
+    test('wraps on a phone, and the page starts below it', async ({ page, api }) => {
+      const ONE_LINE_HEIGHT = 38
+      await stubHeldScan(api, 'before')
+      const tab = await openJobsTab(page, api, { clock: true })
+      await tab.setViewportSize({ width: 360, height: 700 })
+      await expect(scanRows(tab)).toHaveCount(1, jobEnd)
+      api.jobEvents.listFailing = true
+      const tries = () => api.calls('getLibraryImportScanJobsRefused').length
+      await pauseClock(tab)
+
+      await api.jobEvents.restart()
+      await runClockUntil(tab, () => tries() === 1)
+      await runClockUntil(tab, () => tries() === RESYNC_MAX_TRIES, 1_000)
+      await expect(banner(tab)).toBeVisible(jobEnd)
+
+      const message = (await banner(tab).boundingBox())!
+      expect(message.height).toBeGreaterThan(ONE_LINE_HEIGHT)
+      const nav = (await tab.locator('header.top-nav').boundingBox())!
+      expect(Math.round(nav.y)).toBeGreaterThanOrEqual(Math.round(message.y + message.height))
     })
   })
 })

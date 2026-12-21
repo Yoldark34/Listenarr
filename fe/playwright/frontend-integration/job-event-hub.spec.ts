@@ -18,7 +18,7 @@
 import { expect, test } from '../support/test.js'
 import type { Page } from '@playwright/test'
 import { routeJobEventHub } from './support/job-event-hub.js'
-import { signedIn } from './support/library-import-scan-helpers.js'
+import { pauseClock, runClockUntil, signedIn } from './support/library-import-scan-helpers.js'
 
 // What the page heard of the job events, through the SignalR client the app exposes
 async function listenToJobEvents(page: Page) {
@@ -77,16 +77,18 @@ test.describe('the stubbed job event hub (API-stubbed)', () => {
     expect(await heardJobEvents(pageB)).toHaveLength(0)
   })
 
+  // The app connects again after its reconnection delay, which the page's clock moves
   test('drops the connection, and the app connects again', async ({ page }) => {
+    await page.clock.install()
     const hub = await routeJobEventHub(page)
     await page.goto('/jobs')
     await expect.poll(() => hub.connections()).toBeGreaterThan(0)
     const connectionsBefore = hub.totalConnections()
+    await pauseClock(page)
 
     await hub.drop()
+    await runClockUntil(page, () => hub.totalConnections() > connectionsBefore)
 
-    await expect
-      .poll(() => hub.totalConnections(), { timeout: 15_000 })
-      .toBeGreaterThan(connectionsBefore)
+    await expect.poll(() => hub.connections()).toBeGreaterThan(0)
   })
 })

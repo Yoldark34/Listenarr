@@ -196,6 +196,30 @@ describe('LibraryImportScanRunningModal reveal', () => {
     expect(wrapper.emitted('follow')).toHaveLength(1)
   })
 
+  // A button that looks usable and ignores the click is a trap: disabled, and it says why
+  it('disables its buttons, saying why, until the reveal is over', async () => {
+    const wrapper = mountModal()
+    await wrapper.setProps({ scanTask: { ...runningScan('done'), itemCount: 1 } })
+
+    for (const button of buttons(wrapper)) {
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(button.attributes('title')).toMatch(/results are shown/i)
+    }
+
+    vi.advanceTimersByTime(500)
+    await wrapper.vm.$nextTick()
+    for (const button of buttons(wrapper)) {
+      expect(button.attributes('disabled')).toBeUndefined()
+      expect(button.attributes('title')).toBeUndefined()
+    }
+  })
+
+  it('keeps its buttons enabled while the scan runs', () => {
+    const wrapper = mountModal()
+
+    for (const button of buttons(wrapper)) expect(button.attributes('disabled')).toBeUndefined()
+  })
+
   it('reveals nothing for a scan that had ended when the modal opened', () => {
     const wrapper = mountModal('done')
 

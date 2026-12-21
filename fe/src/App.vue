@@ -50,7 +50,7 @@
     </div>
 
     <!-- The jobs could not be synced with the server (a red message, with Sync now) -->
-    <JobEventsSyncMessage v-if="!hideLayout" />
+    <JobEventsSyncMessage v-if="!hideLayout" @height="syncBannerMeasuredPx = $event" />
 
     <!-- Top Navigation Bar -->
     <header
@@ -570,6 +570,7 @@ import { useScanWaitingNotice } from '@/composables/useScanWaitingNotice'
 import { useJobsStore } from '@/stores/jobs'
 import { useFilesystemReadinessStore } from '@/stores/filesystemReadiness'
 import JobEventsSyncMessage from '@/components/ui/JobEventsSyncMessage.vue'
+import { SYNC_BANNER_MIN_HEIGHT_PX } from '@/components/ui/jobEventsSyncBannerLayout'
 import { getJobEventService } from '@/services/jobEvents'
 import { useAuthStore } from '@/stores/auth'
 import { apiService } from '@/services/api'
@@ -1623,11 +1624,17 @@ const filesystemInitializationMessage = computed(() => {
   return 'Library filesystem is initializing. Browsing is available, but file operations are temporarily disabled.'
 })
 
+// The sync banner's real height: its text wraps on a narrow screen (0 until it has measured itself)
+const syncBannerMeasuredPx = ref(0)
+
 const appShellCssVars = computed(() => {
   const topNavHeightPx = 60
   const securityBannerHeightPx = showSecurityWarningBanner.value ? 44 : 0
   const filesystemBannerHeightPx = showFilesystemInitializationBanner.value ? 38 : 0
-  const syncBannerHeightPx = !hideLayout.value && jobEventService.status.outOfSync ? 38 : 0
+  const syncBannerHeightPx =
+    !hideLayout.value && jobEventService.status.outOfSync
+      ? syncBannerMeasuredPx.value || SYNC_BANNER_MIN_HEIGHT_PX
+      : 0
   const bannerHeightPx = securityBannerHeightPx + filesystemBannerHeightPx + syncBannerHeightPx
   const topOffsetPx = hideLayout.value ? 0 : topNavHeightPx + bannerHeightPx
 

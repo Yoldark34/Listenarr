@@ -90,6 +90,10 @@ export interface ScanJobsDeps {
   own: () => JobEventOrigin
   folderOfPath: (path: string) => FolderRef | null
   folderOfId: (id: number) => FolderRef | null
+  // Loads the folders again (another browser may have added one); rejects when it cannot
+  reloadFolders: () => Promise<void>
+  // The tab's state is in doubt: the service fetches it all again
+  requestResync: (reason: string) => void
   command: (command: string, payload: unknown) => Promise<unknown>
   query: (query: string, payload: unknown) => Promise<unknown>
   now: () => number
@@ -291,8 +295,8 @@ export function createScanJobs(deps: ScanJobsDeps) {
     const before = known ? { ...known } : null
     const job = known ?? jobOfEvent(event)
     if (!job) {
-      // Too little to make the scan from: the list has all of it
-      if (!known && !isUnknownFolder(event)) void learn(event)
+      // The folder may be one another browser added, or too little to make the scan from: the tab learns it
+      if (!known) learnAbout(event)
       return
     }
     applyTo(job, event)
@@ -307,20 +311,61 @@ export function createScanJobs(deps: ScanJobsDeps) {
     return !!rootFolderPath && !deps.folderOfPath(rootFolderPath)
   }
 
-  // Asks the server for its scans and adds those this tab does not have. A scan an event spoke of is
-  // news, not something found when the page opened; the event is applied after, if it is newer than
-  // the list
-  async function learn(event: JobEventEnvelope) {
+  // The events of a scan the tab is learning, by scan: those that come while it asks are applied after,
+  // in order, and ask nothing again
+  const learning = new Map<string, JobEventEnvelope[]>()
+
+  function learnAbout(event: JobEventEnvelope) {
+    const id = event.jobExternalId!
+    const waiting = learning.get(id)
+    if (waiting) {
+      waiting.push(event)
+      return
+    }
+    learning.set(id, [event])
+    learn(id).catch((error) => {
+      // What the tab could not learn is in doubt: the service fetches everything again, with its retries
+      learning.delete(id)
+      deps.requestResync(`could not learn the scan ${id}: ${(error as Error).message}`)
+    })
+  }
+
+  // Applies, once the scan is made, the events that were waiting for it, in the order the service gave them
+  function applyLearnt(id: string) {
+    const events = learning.get(id) ?? []
+    learning.delete(id)
+    for (const waiting of events) applyEvent(waiting)
+  }
+
+  // A folder the tab lacks is loaded again once (another browser may have added it); a folder still
+  // unknown was removed, and its scans are not the tab's. Then the scan is made from the event when it
+  // holds enough, else from the server's list: the scans the tab does not have are added, a scan an
+  // event spoke of is news, not something found when the page opened, and the events are applied after,
+  // those newer than the list
+  async function learn(id: string) {
+    const first = learning.get(id)![0]!
+    if (isUnknownFolder(first)) {
+      await deps.reloadFolders()
+      if (isUnknownFolder(first)) {
+        learning.delete(id)
+        return
+      }
+    }
+    if (jobOfEvent(first)) {
+      applyLearnt(id)
+      return
+    }
     const answer = (await deps.query('list', {})) as { jobs?: Array<Record<string, unknown>> }
     for (const listed of answer.jobs ?? []) {
       const job = jobOfListed(listed)
       if (!job || state.byId[job.jobExternalId]) continue
-      if (job.jobExternalId === event.jobExternalId) job.foundAtOpen = false
+      if (job.jobExternalId === id) job.foundAtOpen = false
       state.byId[job.jobExternalId] = job
       announce(state.byId[job.jobExternalId]!, null, null)
     }
     // Applied only when the list had the scan: it would ask the list again for ever otherwise
-    if (state.byId[event.jobExternalId!]) applyEvent(event)
+    if (state.byId[id]) applyLearnt(id)
+    else learning.delete(id)
   }
 
   // The whole state again, as a new browser asks for it: the server's list, plus the scans this tab saw
@@ -332,6 +377,14 @@ export function createScanJobs(deps: ScanJobsDeps) {
       bootTimestamp: number
       eventReplayLimit: number
     }
+    // A scan of a folder this tab lacks (another browser added it): the folders are loaded again, once. A
+    // failure to load them fails the resync, which is then tried again. A folder still unknown after it
+    // was removed: its scans are not the tab's
+    const hasUnknownFolder = (answer.jobs ?? []).some((listed) => {
+      const rootFolderPath = textOf(listed.rootFolderPath)
+      return !!rootFolderPath && !deps.folderOfPath(rootFolderPath)
+    })
+    if (hasUnknownFolder) await deps.reloadFolders()
     const fresh: Record<string, ScanJob> = {}
     for (const seen of readSeenEnded()) fresh[seen.jobExternalId] = seen
     for (const listedJob of answer.jobs ?? []) {
@@ -453,25 +506,30 @@ export function createScanJobs(deps: ScanJobsDeps) {
     if (!job) return
     job.canceling = true
     try {
-      applyAnswer(job, (await deps.command('cancel', { jobExternalId })) as Record<string, unknown>)
+      const answer = (await deps.command('cancel', { jobExternalId })) as Record<string, unknown>
+      // A resync may have replaced the scan while the cancel was on its way
+      const current = state.byId[jobExternalId]
+      if (current) applyAnswer(current, answer)
     } catch (error) {
-      job.canceling = false
+      const current = state.byId[jobExternalId]
+      if (current) current.canceling = false
       throw error
     }
   }
 
   async function acknowledge(jobExternalId: string) {
-    const job = state.byId[jobExternalId]
     const answer = (await deps.command('acknowledge', { jobExternalId })) as Record<string, unknown>
+    // The scan as the tab has it now: a resync may have replaced it while the command was on its way
+    const job = state.byId[jobExternalId]
     if (job) applyAnswer(job, answer)
   }
 
   async function fail(jobExternalId: string, reason: string) {
-    const job = state.byId[jobExternalId]
     const answer = (await deps.command('fail', { jobExternalId, reason })) as Record<
       string,
       unknown
     >
+    const job = state.byId[jobExternalId]
     if (!job) return
     applyAnswer(job, answer)
     if (job.status === 'failed') job.errorReason = reason

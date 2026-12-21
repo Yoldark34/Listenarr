@@ -61,4 +61,26 @@ describe('ConfirmModal', () => {
     expect(confirm.disabled).toBe(true)
     wrapper.unmount()
   })
+
+  it('disables both its buttons, with the reason as their title, while the caller says to wait', () => {
+    const wrapper = mount(ConfirmModal, {
+      props: { visible: true, disabled: true, disabledReason: 'Showing what the scan found' },
+    })
+
+    const buttons = [...document.querySelectorAll('.modal-footer button')] as HTMLButtonElement[]
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.disabled).toBe(true)
+      expect(button.title).toBe('Showing what the scan found')
+    }
+    wrapper.unmount()
+  })
+
+  it('keeps its buttons enabled for a caller that never says to wait', () => {
+    const wrapper = mount(ConfirmModal, { props: { visible: true } })
+
+    const buttons = [...document.querySelectorAll('.modal-footer button')] as HTMLButtonElement[]
+    expect(buttons.every((button) => !button.disabled && button.title === '')).toBe(true)
+    wrapper.unmount()
+  })
 })

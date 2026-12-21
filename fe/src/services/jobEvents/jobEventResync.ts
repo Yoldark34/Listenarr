@@ -23,7 +23,7 @@ import {
   RESYNC_MAX_TRIES,
   RESYNC_WINDOW_MS,
 } from '@/services/jobEvents/jobEventConstants'
-import { parseJobEventId } from '@/services/jobEvents/jobEventId'
+import { compareJobEventIds, parseJobEventId } from '@/services/jobEvents/jobEventId'
 import type { ResyncAnswer } from '@/services/jobEvents/jobEventTypes'
 import type { ServiceContext, TypeState } from '@/services/jobEvents/jobEventState'
 
@@ -33,6 +33,11 @@ import type { ServiceContext, TypeState } from '@/services/jobEvents/jobEventSta
 // keeps changing its mind cannot make a loop
 
 const running = new WeakMap<TypeState, Promise<void>>()
+
+// A stop leaves the series running as they are; the next start must not join one
+export function forgetSeries(state: TypeState) {
+  running.delete(state)
+}
 
 export function retryDelayMs(failedTries: number): number {
   return Math.min(
@@ -56,17 +61,23 @@ function refreshStatus(ctx: ServiceContext) {
   ctx.status.outOfSync = [...ctx.types.values()].some((state) => state.outOfSync)
 }
 
-// One try: false when the fetch failed
-async function tryOnce(ctx: ServiceContext, state: TypeState): Promise<boolean> {
+// One try: whether the fetch worked, failed, or was overtaken by a stop (its answer is then not written)
+async function tryOnce(
+  ctx: ServiceContext,
+  state: TypeState,
+  epoch: number,
+): Promise<'done' | 'failed' | 'stopped'> {
   try {
     const answer = await state.handler.resync()
+    if (ctx.epoch() !== epoch) return 'stopped'
     ctx.replayLimit.value = answer.eventReplayLimit
     state.last = lastOfAnswer(answer)
     state.known.clear()
-    return true
+    return 'done'
   } catch (error) {
+    if (ctx.epoch() !== epoch) return 'stopped'
     ctx.deps.log.warn(`[jobEvents] ${state.jobType}: the resync failed`, error)
-    return false
+    return 'failed'
   }
 }
 
@@ -79,12 +90,15 @@ export function resyncType(ctx: ServiceContext, state: TypeState, reason: string
     return current
   }
   ctx.deps.log.debug(`[jobEvents] ${state.jobType}: resync (${reason})`)
-  const series = runSeries(ctx, state).finally(() => running.delete(state))
+  const series: Promise<void> = runSeries(ctx, state).finally(() => {
+    if (running.get(state) === series) running.delete(state)
+  })
   running.set(state, series)
   return series
 }
 
 async function runSeries(ctx: ServiceContext, state: TypeState): Promise<void> {
+  const epoch = ctx.epoch()
   state.busy = 'resync'
   state.outOfSync = false
   // Resyncs asked for too close to each other (not the tries of one series) count as failed tries: the
@@ -103,7 +117,9 @@ async function runSeries(ctx: ServiceContext, state: TypeState): Promise<void> {
   for (let attempt = 1; attempt <= RESYNC_MAX_TRIES; attempt++) {
     ctx.status.trying = { attempt, of: RESYNC_MAX_TRIES, nextTryAt: null }
     state.resyncAgain = false
-    if (enter() && (await tryOnce(ctx, state))) {
+    const tried = enter() ? await tryOnce(ctx, state, epoch) : 'failed'
+    if (tried === 'stopped') return
+    if (tried === 'done') {
       // The answer may predate what was held: if the held queue filled, ask again
       if (state.resyncAgain) {
         state.held = []
@@ -115,13 +131,23 @@ async function runSeries(ctx: ServiceContext, state: TypeState): Promise<void> {
       refreshStatus(ctx)
       const held = state.held
       state.held = []
-      if (!ctx.playInOrder(state, held)) await ctx.catchUp(state)
+      if (!ctx.playInOrder(state, held)) {
+        // A gap is left between the fetched state and what was held: the held events show it, so they
+        // go back (those the fetch did not already cover) for the catch-up to ask what is between
+        const last = state.last!
+        state.held = held.filter((event) => {
+          const id = parseJobEventId(event.eventId)
+          return !!id && compareJobEventIds(id, last) > 0
+        })
+        await ctx.catchUp(state)
+      }
       return
     }
     if (attempt === RESYNC_MAX_TRIES) break
     const delay = retryDelayMs(attempt)
     ctx.status.trying = { attempt, of: RESYNC_MAX_TRIES, nextTryAt: ctx.deps.now() + delay }
     await ctx.sleep(delay)
+    if (ctx.epoch() !== epoch) return
   }
   // Out of sync: the stores keep their last state, events are held (the newest) and not applied
   state.busy = null

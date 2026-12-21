@@ -55,4 +55,29 @@ describe('ModalFooter', () => {
 
     expect(wrapper.findComponent(PhCheck).exists()).toBe(true)
   })
+
+  // Buttons that wait for something (a reveal that ends in a second): disabled, with the reason as their title
+  it('disables both buttons, with the reason as their title, when told to wait', () => {
+    const wrapper = mount(ModalFooter, {
+      props: { showCancel: true, showSave: true, disabled: true, disabledReason: 'Wait a moment' },
+    })
+
+    const buttons = wrapper.findAll('button')
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(button.attributes('title')).toBe('Wait a moment')
+    }
+  })
+
+  it('leaves its buttons enabled, with no title, unless told to wait', () => {
+    const wrapper = mount(ModalFooter, {
+      props: { showCancel: true, showSave: true, disabledReason: 'Wait a moment' },
+    })
+
+    for (const button of wrapper.findAll('button')) {
+      expect(button.attributes('disabled')).toBeUndefined()
+      expect(button.attributes('title')).toBeUndefined()
+    }
+  })
 })

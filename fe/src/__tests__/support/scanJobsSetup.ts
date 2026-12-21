@@ -61,7 +61,12 @@ export const queued = (
     overrides,
   )
 
-export function setUp() {
+export function setUp(options: { folders?: FolderRef[] } = {}) {
+  // The folders the tab has: a test adds one as another browser would, then the tab reloads them
+  const folders: FolderRef[] = [...(options.folders ?? [incoming, archive])]
+  let reload: () => Promise<void> = async () => undefined
+  const reloads = { count: 0 }
+  const resyncRequests: string[] = []
   const commands: Array<{ command: string; payload: unknown }> = []
   const queries: Array<{ query: string; payload: unknown }> = []
   const answers = {
@@ -71,8 +76,15 @@ export function setUp() {
   let ids = 0
   const jobs = createScanJobs({
     own: () => own,
-    folderOfPath: (path) => [incoming, archive].find((folder) => folder.path === path) ?? null,
-    folderOfId: (id) => [incoming, archive].find((folder) => folder.id === id) ?? null,
+    folderOfPath: (path) => folders.find((folder) => folder.path === path) ?? null,
+    folderOfId: (id) => folders.find((folder) => folder.id === id) ?? null,
+    reloadFolders: () => {
+      reloads.count++
+      return reload()
+    },
+    requestResync: (reason) => {
+      resyncRequests.push(reason)
+    },
     command: async (command, payload) => {
       commands.push({ command, payload })
       const answer = answers.command.get(command)
@@ -91,7 +103,19 @@ export function setUp() {
   })
   const changes: ScanJobChange[] = []
   jobs.onChange((change) => changes.push({ ...change, job: { ...change.job } }))
-  return { jobs, commands, queries, answers, changes }
+  return {
+    jobs,
+    commands,
+    queries,
+    answers,
+    changes,
+    folders,
+    reloads,
+    resyncRequests,
+    onReloadFolders: (next: () => Promise<void>) => {
+      reload = next
+    },
+  }
 }
 
 export const listed = (id: string, extra: Record<string, unknown> = {}) => ({
