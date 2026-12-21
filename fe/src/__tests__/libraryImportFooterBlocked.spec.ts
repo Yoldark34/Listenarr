@@ -131,6 +131,25 @@ describe('the footer while the results area is being updated', () => {
     )
   })
 
+  it('says why they wait to the keyboard and screen readers, not only as a tooltip', async () => {
+    const { store, wrapper, startMatching, importButton } = await footerOnFolder1()
+    anotherBrowserCompletes()
+    getSavedUnmatchedFiles.mockReset().mockReturnValueOnce(deferred<unknown>().promise)
+    await vi.waitFor(() => expect(store.resultsReveal.pending).toBe(true))
+
+    for (const [testId, button] of [
+      ['footer-start-matching-wrap', startMatching()],
+      ['footer-import-wrap', importButton()],
+    ] as const) {
+      const wrap = wrapper.get(`[data-testid="${testId}"]`)
+      expect(wrap.attributes('tabindex')).toBe('0')
+      expect(wrap.get('.visually-hidden').text()).toBe(WAIT)
+      expect(button?.attributes('aria-describedby')).toBe(
+        wrap.get('.visually-hidden').attributes('id'),
+      )
+    }
+  })
+
   it('enables Start Matching and Import again once the reveal is over', async () => {
     const { store, startMatching, importButton } = await footerOnFolder1()
     await store.initFromRootFolder(1)

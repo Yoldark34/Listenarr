@@ -80,4 +80,26 @@ describe('ModalFooter', () => {
       expect(button.attributes('title')).toBeUndefined()
     }
   })
+
+  it('describes its waiting buttons by the reason, for screen readers, and only while they wait', () => {
+    const waiting = mount(ModalFooter, {
+      props: { showCancel: true, showSave: true, disabled: true, disabledReason: 'In a moment' },
+    })
+
+    const buttons = waiting.findAll('button')
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      const hidden = waiting.get(`#${button.attributes('aria-describedby')}`)
+      expect(hidden.text()).toBe('In a moment')
+      expect(hidden.classes()).toContain('visually-hidden')
+    }
+
+    // A reason kept while nothing waits is not said
+    const free = mount(ModalFooter, {
+      props: { showCancel: true, showSave: true, disabledReason: 'In a moment' },
+    })
+    expect(free.find('.visually-hidden').exists()).toBe(false)
+    for (const button of free.findAll('button'))
+      expect(button.attributes('aria-describedby')).toBeUndefined()
+  })
 })

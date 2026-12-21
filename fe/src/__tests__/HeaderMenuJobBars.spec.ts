@@ -116,14 +116,15 @@ describe('HeaderMenu job bars, legend and reveal', () => {
     await open(w)
 
     const [scan, download] = w.findAll('.notification-item')
-    expect(scan!.get('[role="progressbar"]').attributes('aria-label')).toBe(
-      'Scan of Audiobooks A: running',
-    )
+    // The bar has nothing to measure: it is not read, the state is said in words
+    expect(scan!.get('[data-testid="job-bar"]').attributes('aria-hidden')).toBe('true')
+    expect(scan!.get('[data-testid="job-state"]').text()).toBe('Running')
     expect(scan!.get('.status-bar').attributes('data-tone')).toBe('progress')
     // A scan has no percentage: a solid bar, and no second one
     expect(scan!.find('.status-bar-fill').exists()).toBe(false)
     expect(scan!.find('.progress-fill').exists()).toBe(false)
-    expect(download!.find('[role="progressbar"]').exists()).toBe(false)
+    expect(download!.find('[data-testid="job-bar"]').exists()).toBe(false)
+    expect(download!.find('[data-testid="job-state"]').exists()).toBe(false)
     // The tag line stays under the title for now
     expect(scan!.get('[data-testid="origin-tag"]').text()).toBe('Joined')
   })

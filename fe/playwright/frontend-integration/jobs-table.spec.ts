@@ -102,7 +102,7 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
     const table = page.getByTestId('jobs-table')
     expect(await table.evaluate((grid) => getComputedStyle(grid).overflowY)).toBe('scroll')
     await expect(page.getByTestId('jobs-legend')).toBeInViewport()
-    await expect(page.getByTestId('job-row').getByRole('progressbar')).toBeVisible()
+    await expect(page.getByTestId('job-row').getByTestId('job-bar')).toBeVisible()
   })
 
   // The Jobs page, freshly mounted: the first time a page load, then by leaving it and coming back in

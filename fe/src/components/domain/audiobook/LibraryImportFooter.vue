@@ -86,21 +86,23 @@
     <div class="footer-center">
       <!-- Canary's rule (issue #1289 changes it), plus: not while the failure panel hides the rows
            (the latest scan failed or was canceled), as for Import -->
-      <!-- A disabled button shows no tooltip of its own: its wrapper does -->
-      <span
+      <!-- A disabled button shows no tooltip of its own and takes no focus: its wrapper says why -->
+      <DisabledReason
         v-if="store.hasUnprocessedItems && !store.isProcessing && !unfinishedScan"
+        v-slot="{ describedby }"
         data-testid="footer-start-matching-wrap"
-        :title="resultsUpdatingReason"
+        :reason="resultsUpdatingReason"
       >
         <button
           class="btn btn-secondary btn-sm"
           :disabled="isImporting || resultsUpdating"
+          :aria-describedby="describedby"
           @click="store.startProcessing()"
         >
           <PhPlay :size="14" />
           Start Matching
         </button>
-      </span>
+      </DisabledReason>
 
       <template v-if="store.isProcessing">
         <PhSpinner class="ph-spin" :size="14" />
@@ -122,8 +124,13 @@
       <span v-if="displayImportCount > 0" class="selected-label">
         {{ displayImportCount }} selected
       </span>
-      <!-- A disabled button shows no tooltip of its own (Firefox): its wrapper does -->
-      <span data-testid="footer-import-wrap" :title="importDisabledReason">
+      <!-- A disabled button shows no tooltip of its own (Firefox) and takes no focus: its wrapper
+           says why -->
+      <DisabledReason
+        v-slot="{ describedby }"
+        data-testid="footer-import-wrap"
+        :reason="importDisabledReason"
+      >
         <button
           class="btn btn-primary"
           :disabled="
@@ -137,13 +144,14 @@
             destinationMissing ||
             qualityProfileMissing
           "
+          :aria-describedby="describedby"
           @click="handleImport"
         >
           <PhSpinner v-if="isImporting" class="ph-spin" :size="14" />
           <PhDownload v-else :size="14" />
           {{ importButtonLabel }}
         </button>
-      </span>
+      </DisabledReason>
     </div>
   </div>
 </template>
@@ -154,6 +162,7 @@ import { PhWarning, PhPlay, PhStop, PhSpinner, PhDownload } from '@phosphor-icon
 import { useLibraryImportStore } from '@/stores/libraryImport'
 import { useConfigurationStore } from '@/stores/configuration'
 import { useToast } from '@/services/toastService'
+import DisabledReason from '@/components/ui/DisabledReason.vue'
 import { useFilesystemReadinessStore } from '@/stores/filesystemReadiness'
 import type { RootFolder } from '@/types'
 

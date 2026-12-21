@@ -50,6 +50,7 @@
         :row-key="(jobEntry: JobEntry) => jobEntry.id"
         :row-memo="jobRowMemo"
         class-prefix="jobs"
+        label="Jobs"
         data-testid="jobs-table"
         min-width="70rem"
         :row-class="
@@ -66,27 +67,32 @@
         :row-attrs="rowAttrs"
       >
         <template #cell-action="{ row: jobEntry }">
-          <!-- The title is on a wrapper: a disabled button shows no tooltip in every browser -->
-          <span
+          <!-- The reason is on a wrapper: a disabled button shows no tooltip in every browser, and
+               takes no focus -->
+          <DisabledReason
             v-if="jobEntry.action"
+            v-slot="{ describedby }"
             class="job-action-wrap"
-            :title="jobEntry.action.disabledReason ?? jobEntry.action.label"
+            :reason="jobEntry.action.disabledReason"
+            :title="jobEntry.action.label"
           >
             <button
               type="button"
               class="job-action-btn"
               data-testid="job-action"
               :aria-label="jobEntry.action.label"
+              :aria-describedby="describedby"
               :disabled="!jobEntry.action.to"
               @click="jobEntry.action.to && router.push(jobEntry.action.to)"
             >
               <PhArrowSquareOut v-if="jobEntry.action.kind === 'results'" />
               <PhEye v-else />
             </button>
-          </span>
+          </DisabledReason>
         </template>
         <template #cell-title="{ row: jobEntry }">
           <div class="title-cell">
+            <JobStateText :job="jobEntry" />
             <RouterLink
               v-if="jobEntry.to"
               :to="jobEntry.to"
@@ -113,37 +119,42 @@
           <span v-else class="muted">-</span>
         </template>
         <template #cell-actions="{ row: jobEntry }">
-          <!-- The title is on a wrapper: a disabled button shows no tooltip in every browser -->
-          <span
+          <DisabledReason
             v-if="jobEntry.cancelable"
+            v-slot="{ describedby }"
             class="job-dismiss-wrap"
-            :title="jobEntry.cancelBlockedReason ?? 'Cancel'"
+            :reason="jobEntry.cancelBlockedReason"
+            title="Cancel"
           >
             <button
               class="btn-icon btn-danger-icon"
               :aria-label="`Cancel ${jobEntry.title}`"
+              :aria-describedby="describedby"
               :disabled="!!jobEntry.cancelBlockedReason"
               data-testid="job-cancel"
               @click="requestCancel(jobEntry)"
             >
               <PhStop />
             </button>
-          </span>
-          <span
+          </DisabledReason>
+          <DisabledReason
             v-else-if="jobEntry.stale"
+            v-slot="{ describedby }"
             class="job-dismiss-wrap"
-            :title="jobEntry.clearBlockedReason ?? 'Dismiss'"
+            :reason="jobEntry.clearBlockedReason"
+            title="Dismiss"
           >
             <button
               class="btn-icon btn-danger-icon"
               :aria-label="`Dismiss ${jobEntry.title}`"
+              :aria-describedby="describedby"
               :disabled="!!jobEntry.clearBlockedReason"
               data-testid="job-dismiss"
               @click="jobsStore.dismiss(jobEntry.id)"
             >
               <PhX />
             </button>
-          </span>
+          </DisabledReason>
         </template>
         <template #row-footer="{ row: jobEntry }">
           <!-- The state bar along the bottom of the line -->
@@ -152,6 +163,7 @@
           <div v-if="lineOf(jobEntry.id)" class="jobs-row-reveal">
             <JobChangeLine :text="lineOf(jobEntry.id)!" />
           </div>
+          <JobChangeAnnouncer :text="lineOf(jobEntry.id)" />
         </template>
       </DataGrid>
 
@@ -205,7 +217,10 @@ import { jobRowSlot } from '@/utils/jobRowSlot'
 import { resultsReveal } from '@/utils/resultsReveal'
 import { SCAN_JOB_STALE_HISTORY_KEPT } from '@/utils/libraryImportScanTask'
 import JobBar from '@/components/ui/JobBar.vue'
+import JobChangeAnnouncer from '@/components/ui/JobChangeAnnouncer.vue'
 import JobChangeLine from '@/components/ui/JobChangeLine.vue'
+import DisabledReason from '@/components/ui/DisabledReason.vue'
+import JobStateText from '@/components/ui/JobStateText.vue'
 import JobLegend from '@/components/ui/JobLegend.vue'
 import JobOriginTag from '@/components/ui/JobOriginTag.vue'
 import ListPage from '@/components/ui/list-page/ListPage.vue'

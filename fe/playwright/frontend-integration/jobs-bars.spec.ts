@@ -41,8 +41,7 @@ const GREEN = 'rgb(46, 204, 113)'
 // A line the start of the scan showed may still be on screen when the end arrives (the page's clock is
 // paused, and the server's events come in real time): the tests wait for the end's own line
 const FINISHED_LINE = 'Scan of Incoming finished: 1 unmatched book'
-const runningBar = (page: Page) =>
-  page.getByRole('progressbar', { name: 'Scanning Incoming for unmatched files: running' })
+const runningBar = (page: Page) => page.locator('[data-testid="job-bar"][data-state="running"]')
 
 test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbed)', () => {
   test.beforeEach(async ({ api }) => {
@@ -86,7 +85,7 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     // do not follow the page clock, so a slow machine would read it half-way)
     await expect(row).toHaveClass(/jobs-row--revealing/)
     await expect(page.getByTestId('jobs-section')).toHaveText(['Finished (1)'])
-    const doneBar = page.getByRole('progressbar', { name: /: done$/ })
+    const doneBar = page.getByRole('img', { name: /: done$/ })
     await expect(doneBar.locator('.status-bar-fill')).toHaveCSS('background-color', GREEN)
     await expect(doneBar.locator('.status-bar-fill')).toHaveCSS('width', /^[1-9]/)
     await page.clock.runFor(REVEAL_MS)
@@ -104,7 +103,7 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
 
     await api.gotoSynced(page, '/jobs')
 
-    await expect(page.getByRole('progressbar', { name: /: done$/ })).toBeVisible()
+    await expect(page.getByRole('img', { name: /: done$/ })).toBeVisible()
     await expect(page.getByTestId('job-change-line')).toHaveCount(0)
   })
 
@@ -121,7 +120,7 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     await cogButton(page).click()
     const menu = page.getByTestId('jobs-menu')
 
-    await expect(menu.getByRole('progressbar', { name: /: running$/ })).toBeVisible()
+    await expect(menu.locator('[data-testid="job-bar"][data-state="running"]')).toBeVisible()
 
     scan.finish([incomingBook])
     await runUntil(page, menu.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }))
@@ -129,7 +128,7 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     await expect(menu.getByTestId('job-change-line')).toHaveText(FINISHED_LINE)
     await page.clock.runFor(REVEAL_MS)
     await expect(menu.getByTestId('job-change-line')).toHaveCount(0)
-    await expect(menu.getByRole('progressbar', { name: /: done$/ })).toBeVisible()
+    await expect(menu.getByRole('img', { name: /: done$/ })).toBeVisible()
   })
 
   // Every box the reveal must leave alone: the items or rows and the list holding them
@@ -248,7 +247,7 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     await cogButton(page).click()
     const menu = page.getByTestId('jobs-menu')
 
-    await expect(menu.getByRole('progressbar', { name: /: running$/ })).toBeVisible()
+    await expect(menu.locator('[data-testid="job-bar"][data-state="running"]')).toBeVisible()
     await expect(menu.getByTestId('jobs-legend')).toHaveCount(0)
     await expect(page.getByTestId('jobs-legend')).toHaveCount(1)
   })

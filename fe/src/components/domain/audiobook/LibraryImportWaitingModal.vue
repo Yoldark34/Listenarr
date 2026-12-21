@@ -49,6 +49,7 @@
           </button>
         </template>
         <button
+          ref="decideButton"
           type="button"
           class="btn btn-primary"
           data-testid="waiting-decide"
@@ -63,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { PhCheck, PhX } from '@phosphor-icons/vue'
 import { Modal, ModalBody, ModalFooter, ModalHeader } from '@/components/feedback'
 import { formatClockTime } from '@/utils/jobDisplay'
@@ -82,6 +83,10 @@ const emit = defineEmits<{
 }>()
 
 const startedClock = computed(() => formatClockTime(props.otherStartedAt))
+
+// The question is asked: the keyboard and screen readers start on its answer
+const decideButton = ref<HTMLButtonElement | null>(null)
+onMounted(() => void nextTick(() => decideButton.value?.focus()))
 </script>
 
 <style scoped>

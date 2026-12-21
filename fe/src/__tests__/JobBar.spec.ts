@@ -51,11 +51,11 @@ const CASES: Array<[string, Partial<JobEntry>, string, boolean, number | null, s
 ]
 
 describe('JobBar', () => {
-  it.each(CASES)('draws %s', (_name, overrides, tone, breathing, fill, state) => {
+  it.each(CASES)('draws %s', (_name, overrides, tone, breathing, fill) => {
     const wrapper = mount(JobBar, { props: { job: job(overrides) } })
 
-    const bar = wrapper.get('[role="progressbar"]')
-    expect(bar.attributes('aria-label')).toBe(`Scan of Audiobooks A: ${state}`)
+    // Never a progress bar that has no progress
+    expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
     const statusBar = wrapper.get('.status-bar')
     expect(statusBar.attributes('data-tone')).toBe(tone)
     expect(statusBar.attributes('data-breathing') === 'true').toBe(breathing)
@@ -66,9 +66,34 @@ describe('JobBar', () => {
     )
   })
 
-  it('gives a scan no percent to assistive technology (it has none to give)', () => {
+  // A bar with nothing to measure is not read (the state is said in words beside it); a finished one
+  // is a picture named by its state
+  it.each(CASES.filter(([, , , , fill]) => fill === null))(
+    'hides the bar of %s from assistive technology',
+    (_name, overrides) => {
+      const bar = mount(JobBar, { props: { job: job(overrides) } }).get('[data-testid="job-bar"]')
+
+      expect(bar.attributes('aria-hidden')).toBe('true')
+      expect(bar.attributes('role')).toBeUndefined()
+      expect(bar.attributes('aria-label')).toBeUndefined()
+    },
+  )
+
+  it.each(CASES.filter(([, , , , fill]) => fill !== null))(
+    'names the bar of %s as a picture of its state',
+    (_name, overrides, _tone, _breathing, _fill, state) => {
+      const bar = mount(JobBar, { props: { job: job(overrides) } }).get('[data-testid="job-bar"]')
+
+      expect(bar.attributes('role')).toBe('img')
+      expect(bar.attributes('aria-hidden')).toBeUndefined()
+      expect(bar.attributes('aria-label')).toBe(`Scan of Audiobooks A: ${state}`)
+    },
+  )
+
+  it('gives a scan no value to assistive technology (it has none to give)', () => {
     const scan = mount(JobBar, { props: { job: job() } })
 
-    expect(scan.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
+    for (const name of ['aria-valuenow', 'aria-valuemin', 'aria-valuemax', 'aria-valuetext'])
+      expect(scan.get('[data-testid="job-bar"]').attributes(name)).toBeUndefined()
   })
 })

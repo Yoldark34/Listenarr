@@ -16,9 +16,10 @@
   along with this program. If not, see <https://www.gnu.org/licenses/>.
 -->
 <!-- The small line a job's row or item shows while it is revealed (it changed state in front of the
-     user): said to screen readers politely, it fades with the reveal's own timings -->
+     user): for the eyes, it fades with the reveal's own timings. Screen readers get it from
+     JobChangeAnnouncer, whose region stays in the page -->
 <template>
-  <span class="job-change-line" role="status" data-testid="job-change-line">{{ text }}</span>
+  <span class="job-change-line" aria-hidden="true" data-testid="job-change-line">{{ text }}</span>
 </template>
 
 <script setup lang="ts">

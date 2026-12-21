@@ -16,7 +16,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import LibraryImportWaitingModal from '@/components/domain/audiobook/LibraryImportWaitingModal.vue'
 import { formatClockTime } from '@/utils/jobDisplay'
 
@@ -42,6 +42,20 @@ describe('LibraryImportWaitingModal', () => {
     await wrapper.get('[data-testid="waiting-decide"]').trigger('click')
     expect(wrapper.emitted('decide')).toHaveLength(1)
     expect(wrapper.emitted('cancel-scan')).toBeUndefined()
+  })
+
+  // The question is asked, so the keyboard and a screen reader start on its answer: Queue my scan
+  // (Cancel is one Tab away, and Escape answers nothing)
+  it('puts the focus on Queue my scan when it opens', async () => {
+    const wrapper = mount(LibraryImportWaitingModal, {
+      props: { otherFolder: '/srv/other', otherStartedAt: STARTED_AT },
+      global: { stubs: { teleport: true } },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="waiting-decide"]').element)
+    wrapper.unmount()
   })
 
   it('cancels the scan only on Cancel my scan', async () => {

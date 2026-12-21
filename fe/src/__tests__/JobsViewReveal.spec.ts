@@ -129,6 +129,27 @@ describe('JobsView reveal of a job changing state', () => {
     expect(row(w).classes()).not.toContain('jobs-row--revealing')
   })
 
+  // A live region that appears with its text is often not announced: the region is there from the
+  // start, and its text changes. The line that fades is for the eyes
+  it('says what happened from a region that was there all along, the visible line being only a picture', async () => {
+    jobsStore.jobs = [job()]
+    const w = await mountView()
+    const region = () => row(w).get('[data-testid="job-change-announcer"]')
+    const regionElement = region().element
+    expect(region().attributes('role')).toBe('status')
+    expect(region().text()).toBe('')
+
+    await change(w, FINISHED)
+
+    expect(region().element).toBe(regionElement)
+    expect(region().text()).toBe('Scan of Audiobooks A finished: 3 unmatched books')
+    expect(line(w).attributes('aria-hidden')).toBe('true')
+    expect(line(w).attributes('role')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(resultsReveal.holdMs + resultsReveal.fadeMs)
+    expect(region().element).toBe(regionElement)
+    expect(region().text()).toBe('')
+  })
+
   it.each([
     [
       'a failure, with its reason',

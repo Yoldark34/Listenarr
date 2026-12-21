@@ -31,6 +31,8 @@
           <i v-else :class="menuItem.icon"></i>
         </div>
         <div class="notif-content">
+          <!-- A job's bar is only a picture: its state is said here -->
+          <JobStateText v-if="menuItem.job" :job="menuItem.job" />
           <!-- An item's title leads back to where it was started -->
           <RouterLink
             v-if="menuItem.to"
@@ -77,12 +79,15 @@
         </div>
       </li>
     </DefineItem>
+    <!-- The jobs that change state while the list is open, said from a region that is always here -->
+    <JobChangeAnnouncer :text="announcement" />
     <button
+      ref="toggleRef"
       class="nav-btn"
       :title="label"
       :aria-label="badgeLabel"
-      aria-haspopup="true"
       :aria-expanded="open"
+      :aria-controls="open ? dropdownId : undefined"
       @click="open = !open"
     >
       <component
@@ -94,9 +99,9 @@
     </button>
     <div
       v-if="open"
+      :id="dropdownId"
       class="notification-dropdown"
       :class="{ 'notification-dropdown--fixed': fixedWidth }"
-      role="menu"
       :style="revealTimings"
     >
       <div class="dropdown-header">
@@ -134,7 +139,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId, watch, type Component } from 'vue'
+import { computed, nextTick, ref, useId, watch, type Component } from 'vue'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
 import { createReusableTemplate, useEventListener } from '@vueuse/core'
 import { PhSpinner, PhX } from '@phosphor-icons/vue'
@@ -142,7 +147,9 @@ import { ProgressBar } from '@/components/base'
 import { useMenuReadState } from '@/composables/useMenuReadState'
 import JobOriginTag from '@/components/ui/JobOriginTag.vue'
 import JobBar from '@/components/ui/JobBar.vue'
+import JobChangeAnnouncer from '@/components/ui/JobChangeAnnouncer.vue'
 import JobChangeLine from '@/components/ui/JobChangeLine.vue'
+import JobStateText from '@/components/ui/JobStateText.vue'
 import './headerMenuJobs.css'
 import { useJobChangeReveal } from '@/composables/useJobChangeReveal'
 import { resultsReveal } from '@/utils/resultsReveal'
@@ -191,10 +198,19 @@ const shownSections = computed(() =>
 )
 
 const rootRef = ref<HTMLElement | null>(null)
+const toggleRef = ref<HTMLButtonElement | null>(null)
+const dropdownId = `${menuId}-dropdown`
 
 useEventListener(document, 'click', (event: MouseEvent) => {
   if (open.value && rootRef.value && !rootRef.value.contains(event.target as Node))
     open.value = false
+})
+
+// Escape closes the list and gives the focus back to the button that opened it, wherever the focus is
+useEventListener(document, 'keydown', (event: KeyboardEvent) => {
+  if (event.key !== 'Escape' || !open.value) return
+  open.value = false
+  void nextTick(() => toggleRef.value?.focus())
 })
 
 // ─── Read items ──────────────────────────────────────────────────────────────
@@ -227,6 +243,13 @@ watch(
 const { lineOf } = useJobChangeReveal(
   () => allItems.value.flatMap((menuItem) => (menuItem.job ? [menuItem.job] : [])),
   () => open.value && typeof document !== 'undefined' && !document.hidden,
+)
+// What the reveal lines say, for the screen readers' region
+const announcement = computed(() =>
+  allItems.value
+    .map((menuItem) => lineOf(menuItem.id))
+    .filter((line): line is string => !!line)
+    .join('. '),
 )
 const revealTimings = computed(() => ({
   '--results-reveal-hold': `${resultsReveal.holdMs}ms`,

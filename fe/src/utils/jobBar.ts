@@ -66,6 +66,16 @@ export function jobBarLook(jobEntry: JobEntry): JobBarLook {
   }
 }
 
+// The state in words, as a row or an item says it beside its bar
+export const JOB_BAR_STATE_LABEL: Record<JobBarState, string> = {
+  waiting: 'Waiting',
+  running: 'Running',
+  done: 'Done',
+  failed: 'Failed',
+  canceled: 'Canceled',
+  stale: 'Stale',
+}
+
 // The legend under the bars: one entry per state, in the bars' colours
 export const JOB_BAR_LEGEND: LegendEntry[] = [
   { tone: 'waiting', label: 'Waiting' },

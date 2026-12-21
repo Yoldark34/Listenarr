@@ -25,6 +25,7 @@
           class="cancel-button btn"
           :disabled="disabled"
           :title="disabled ? disabledReason : undefined"
+          :aria-describedby="waitingReason ? reasonId : undefined"
           @click="$emit('cancel')"
         >
           <PhX />
@@ -55,6 +56,7 @@
           @click="$emit('save')"
           :disabled="saving || disabled"
           :title="disabled ? disabledReason : undefined"
+          :aria-describedby="waitingReason ? reasonId : undefined"
         >
           <PhSpinner v-if="saving" class="ph-spin" />
           <component :is="saveIcon" v-else />
@@ -62,14 +64,15 @@
         </button>
       </slot>
     </div>
+    <span v-if="waitingReason" :id="reasonId" class="visually-hidden">{{ waitingReason }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
-import type { Component, PropType } from 'vue'
+import { computed, useId, type Component, type PropType } from 'vue'
 import { PhX, PhSpinner, PhGear, PhCheck } from '@phosphor-icons/vue'
 
-defineProps({
+const props = defineProps({
   showCancel: { type: Boolean, default: false },
   showTest: { type: Boolean, default: false },
   showSave: { type: Boolean, default: false },
@@ -88,6 +91,10 @@ defineProps({
   saveLabel: { type: String, default: 'Save' },
   saveLabelLoading: { type: String, default: 'Saving...' },
 })
+
+// What the waiting buttons are described by, for screen readers (a disabled button takes no focus)
+const reasonId = `modal-footer-reason-${useId()}`
+const waitingReason = computed(() => (props.disabled ? props.disabledReason : undefined))
 </script>
 
 <style scoped>

@@ -285,7 +285,8 @@ function timeOf(historyScanTask: LibraryImportScanTask): string {
 
 .scan-history-time {
   margin-left: 0.4rem;
-  color: #777;
+  /* The readable grey of the line under it: #777 on the dark panel is too faint */
+  color: #9aa3b2;
   font-size: 0.8rem;
 }
 

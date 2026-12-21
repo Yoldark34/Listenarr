@@ -235,6 +235,55 @@ describe('JobsView', () => {
     expect(jobsStore.cancel).not.toHaveBeenCalled()
   })
 
+  it('says why a button is blocked to the keyboard and screen readers, not only as a tooltip', async () => {
+    const reason = 'The cancel is on its way to the server'
+    jobsStore.jobs = [job({ cancelBlockedReason: reason })]
+    const { wrapper: w } = await mountView()
+    const wrap = rows(w)[0]!.get('.job-dismiss-wrap')
+    const cancelButton = wrap.get('[data-testid="job-cancel"]')
+
+    // A tab stop named by the reason, and the button described by the same hidden text
+    expect(wrap.attributes('tabindex')).toBe('0')
+    expect(wrap.get('.visually-hidden').text()).toBe(reason)
+    expect(cancelButton.attributes('aria-describedby')).toBe(
+      wrap.get('.visually-hidden').attributes('id'),
+    )
+    expect(cancelButton.attributes('aria-label')).toBe(`Cancel ${job().title}`)
+
+    // Nothing blocks it: a plain button, no extra tab stop
+    jobsStore.jobs = [job()]
+    await w.vm.$nextTick()
+    const free = rows(w)[0]!.get('.job-dismiss-wrap')
+    expect(free.attributes('tabindex')).toBeUndefined()
+    expect(free.find('.visually-hidden').exists()).toBe(false)
+  })
+
+  it('says why a stale job cannot be dismissed or its results opened, the same way', async () => {
+    const reason = 'Stale result: this scan was replaced by a more recent scan of the same folder'
+    jobsStore.jobs = [
+      job({
+        status: 'done',
+        active: false,
+        cancelable: false,
+        stale: true,
+        clearBlockedReason: 'Dismiss waits for the scan to finish being replaced',
+        action: { kind: 'results', label: 'See job results', disabledReason: reason },
+      }),
+    ]
+    const { wrapper: w } = await mountView()
+
+    const action = rows(w)[0]!.get('.job-action-wrap')
+    expect(action.attributes('tabindex')).toBe('0')
+    expect(action.get('.visually-hidden').text()).toBe(reason)
+    expect(action.get('button').attributes('aria-describedby')).toBe(
+      action.get('.visually-hidden').attributes('id'),
+    )
+    const dismiss = rows(w)[0]!.get('.job-dismiss-wrap')
+    expect(dismiss.get('.visually-hidden').text()).toBe(
+      'Dismiss waits for the scan to finish being replaced',
+    )
+  })
+
   it('closes the question once the scan can no longer be canceled', async () => {
     jobsStore.jobs = [job({ startedElsewhere: true })]
     const { wrapper: w } = await mountView()

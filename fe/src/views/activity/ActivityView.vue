@@ -46,6 +46,7 @@
       :rows="filteredQueue"
       :row-key="(queueItem: QueueItem) => queueItem.id"
       class-prefix="queue"
+      label="Download queue"
       :virtual="{ rowHeight: QUEUE_ROW_HEIGHT_PX }"
       :row-memo="
         (queueItem: QueueItem) => [

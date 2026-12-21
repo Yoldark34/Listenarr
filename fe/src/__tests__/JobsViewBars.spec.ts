@@ -96,8 +96,9 @@ describe('JobsView bars, legend and source', () => {
     const w = await mountView()
 
     const bars = rows(w).map((row) => row.get('[data-testid="job-bar"]'))
+    // The running bar has nothing to measure: it is not read, its row says the state in words
     expect(bars.map((bar) => bar.attributes('aria-label'))).toEqual([
-      'Scan of Audiobooks A: running',
+      undefined,
       'Scan of Audiobooks A: done',
       'Scan of Audiobooks A: failed',
       'Scan of Audiobooks A: canceled',
@@ -112,6 +113,32 @@ describe('JobsView bars, legend and source', () => {
     ])
     // A running scan has no percentage: a solid bar
     expect(bars[0]!.find('.status-bar-fill').exists()).toBe(false)
+  })
+
+  it('says each job state in words, for who cannot see the bar', async () => {
+    jobsStore.jobs = [
+      job({ id: 'queued', status: 'queued' }),
+      job({ id: 'waiting', status: 'waiting' }),
+      job({ id: 'run' }),
+      job({ id: 'done', status: 'done', ...ended }),
+      job({ id: 'failed', status: 'failed', ...ended }),
+      job({ id: 'canceled', status: 'canceled', ...ended }),
+      job({ id: 'old', status: 'done', stale: true, ...ended }),
+    ]
+    const w = await mountView()
+
+    const states = rows(w).map((row) => row.get('[data-testid="job-state"]'))
+    expect(states.map((state) => state.text())).toEqual([
+      'Waiting',
+      'Waiting',
+      'Running',
+      'Done',
+      'Failed',
+      'Canceled',
+      'Stale',
+    ])
+    // Read, not shown: the table looks as it did
+    expect(states[0]!.classes()).toContain('visually-hidden')
   })
 
   it('has no Progress, Status or Phase column, nor origin tags in the titles', async () => {
