@@ -1235,46 +1235,6 @@ export type UnmatchedScanServerStatus =
   | 'Replaced'
   | 'Expired'
 
-// The job a queued or joined scan waits for
-export interface UnmatchedScanBlockedBy {
-  rootFolderPath: string
-  startedAt: string
-}
-
-// How a start went: its own new job running next (started), behind another active job (queued), or
-// the scan of the same folder already queued or running under another id (joined)
-export interface UnmatchedScanStartAnswer {
-  jobExternalId: string
-  outcome: 'started' | 'queued' | 'joined'
-  blockedBy?: UnmatchedScanBlockedBy
-}
-
-export interface UnmatchedScanStatusAnswer {
-  jobExternalId: string
-  status: UnmatchedScanServerStatus
-  expiresAt?: string | null
-  blockedBy?: UnmatchedScanBlockedBy
-  // A job the server no longer holds: the newer scan that replaced it, and why it failed
-  replacedBy?: string
-  errorReason?: string | null
-}
-
-// One job the server holds, in the list of GET unmatched-jobs (every browser's: queued, running, or
-// ended within the hour), newest first
-export interface UnmatchedScanJobListItem {
-  jobExternalId: string
-  rootFolderPath: string
-  status: UnmatchedScanServerStatus
-  enqueuedAt: string
-  completedAt?: string
-  expiresAt?: string
-  // The results count, once Completed
-  itemCount?: number
-  errorReason?: string
-  // The job ahead of it, while Queued
-  blockedBy?: UnmatchedScanBlockedBy
-}
-
 export interface UnmatchedFilesResponse {
   jobExternalId: string
   status: UnmatchedScanServerStatus

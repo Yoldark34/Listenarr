@@ -15,12 +15,26 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
-import { keepEnd } from '@/stores/libraryImportScanJobEnd'
+import {
+  STATUS_OF_SERVER,
+  applyEventToScanJob,
+  blockerOf,
+  isObject,
+  noteWaitedBehind,
+  originsOf,
+  scanJobOfEvent,
+  scanJobOfListed,
+  textOf,
+} from '@/stores/libraryImportScanJobParsing'
+import { isOwnChange } from '@/utils/libraryImportScanJobActors'
+import {
+  SEEN_ENDED_STORAGE_KEY,
+  readSeenEndedScans,
+  rememberSeenEndedScan,
+} from '@/stores/libraryImportScanSeenEnded'
 import { reactive } from 'vue'
 import { logger } from '@/utils/logger'
 import { compareJobEventIds, parseJobEventId } from '@/services/jobEvents/jobEventId'
-import { SCAN_HISTORY_SHOWN } from '@/utils/libraryImportScanTask'
-import { isOwnChange } from '@/utils/libraryImportScanJobActors'
 import type {
   JobEventEnvelope,
   JobEventOrigin,
@@ -102,6 +116,8 @@ export interface ScanJobsDeps {
   storage: Storage
 }
 
+export { SEEN_ENDED_STORAGE_KEY }
+
 export class ScanStartRefused extends Error {
   constructor(
     readonly code: string,
@@ -111,65 +127,12 @@ export class ScanStartRefused extends Error {
   }
 }
 
-// The server's status words, as the page names them
-const STATUS_OF_SERVER: Record<string, ScanJobStatus> = {
-  Queued: 'queued',
-  Processing: 'running',
-  Completed: 'done',
-  Failed: 'failed',
-  Canceled: 'canceled',
-  Replaced: 'replaced',
-  Expired: 'expired',
-}
-
-// The scans this tab saw end, kept in the tab's session storage: after a reload they are still in its
-// history, though the server may no longer hold them
-export const SEEN_ENDED_STORAGE_KEY = 'listenarr.libraryImport.seenEndedScans'
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null
-
-const textOf = (value: unknown): string | null => (typeof value === 'string' ? value : null)
-const numberOf = (value: unknown): number | null => (typeof value === 'number' ? value : null)
-
-function originsOf(value: unknown): JobEventOrigin[] {
-  return Array.isArray(value) ? (value as JobEventOrigin[]) : []
-}
-
-function blockerOf(value: unknown): ScanJob['blockedBy'] {
-  if (!isObject(value)) return null
-  const rootFolderPath = textOf(value.rootFolderPath)
-  const startedAt = textOf(value.startedAt)
-  return rootFolderPath && startedAt ? { rootFolderPath, startedAt } : null
-}
-
 export function createScanJobs(deps: ScanJobsDeps) {
   const state = reactive({ byId: {} as Record<string, ScanJob> })
   const listeners = new Set<(change: ScanJobChange) => void>()
 
-  function readSeenEnded(): ScanJob[] {
-    try {
-      const saved = JSON.parse(deps.storage.getItem(SEEN_ENDED_STORAGE_KEY) ?? '[]')
-      return Array.isArray(saved) ? (saved as ScanJob[]) : []
-    } catch {
-      return []
-    }
-  }
-
-  // Newest started first, the ten the history shows
-  function rememberSeenEnded(job: ScanJob) {
-    const kept = [
-      job,
-      ...readSeenEnded().filter((seen) => seen.jobExternalId !== job.jobExternalId),
-    ]
-      .sort((left, right) => Date.parse(right.startedAt) - Date.parse(left.startedAt))
-      .slice(0, SCAN_HISTORY_SHOWN)
-    try {
-      deps.storage.setItem(SEEN_ENDED_STORAGE_KEY, JSON.stringify(kept))
-    } catch {
-      /* non-fatal: the history just does not survive a reload */
-    }
-  }
+  const readSeenEnded = () => readSeenEndedScans(deps.storage)
+  const rememberSeenEnded = (job: ScanJob) => rememberSeenEndedScan(deps.storage, job)
 
   for (const seen of readSeenEnded()) state.byId[seen.jobExternalId] = seen
 
@@ -184,110 +147,12 @@ export function createScanJobs(deps: ScanJobsDeps) {
     return !!jobId && !!incoming && compareJobEventIds(incoming, jobId) <= 0
   }
 
-  // A scan as the server's list describes it (also what a resync replaces the state with)
-  function jobOfListed(listed: Record<string, unknown>): ScanJob | null {
-    const rootFolderPath = textOf(listed.rootFolderPath)
-    const folder = rootFolderPath ? deps.folderOfPath(rootFolderPath) : null
-    const status = STATUS_OF_SERVER[textOf(listed.status) ?? '']
-    const jobExternalId = textOf(listed.jobExternalId)
-    if (!folder || !status || !jobExternalId) return null
-    return {
-      jobExternalId,
-      rootFolderId: folder.id,
-      rootFolderPath: folder.path,
-      status,
-      startedAt: textOf(listed.enqueuedAt) ?? new Date(deps.now()).toISOString(),
-      finishedAt: textOf(listed.completedAt),
-      itemCount: numberOf(listed.itemCount),
-      warningCount: null,
-      error: null,
-      errorReason: textOf(listed.errorReason),
-      replacedBy: null,
-      blockedBy: blockerOf(listed.blockedBy),
-      waitedBehind: null,
-      foundAtOpen: true,
-      settledAutomatically: false,
-      origin: (listed.origin as JobEventOrigin | null) ?? null,
-      joinedBy: originsOf(listed.joinedBy),
-      acknowledgedBy: (listed.acknowledgedBy as JobEventOrigin | null) ?? null,
-      lastChangeBy: (listed.lastChangeBy as JobEventOrigin | null) ?? null,
-      eventId: textOf(listed.eventId),
-      lastChangeOwn: false,
-      canceling: false,
-    }
-  }
+  const jobOfListed = (listed: Record<string, unknown>) =>
+    scanJobOfListed(listed, deps.folderOfPath, deps.now())
+  const jobOfEvent = (event: JobEventEnvelope) => scanJobOfEvent(event, deps.folderOfPath)
 
-  // The scan an event makes: it needs the folder and the start, which the events of a scan's beginning
-  // carry. Null when the event has too little (the scan is then learnt from the server's list)
-  function jobOfEvent(event: JobEventEnvelope): ScanJob | null {
-    const { payload } = event
-    const rootFolderPath = textOf(payload.rootFolderPath)
-    const startedAt = textOf(payload.startedAt)
-    const folder = rootFolderPath ? deps.folderOfPath(rootFolderPath) : null
-    if (!event.jobExternalId || !folder || !startedAt) return null
-    return {
-      jobExternalId: event.jobExternalId,
-      rootFolderId: folder.id,
-      rootFolderPath: folder.path,
-      status: 'queued',
-      startedAt,
-      finishedAt: null,
-      itemCount: null,
-      warningCount: null,
-      error: null,
-      errorReason: null,
-      replacedBy: null,
-      blockedBy: null,
-      waitedBehind: null,
-      foundAtOpen: false,
-      settledAutomatically: false,
-      origin: event.origin,
-      joinedBy: [],
-      acknowledgedBy: null,
-      lastChangeBy: null,
-      eventId: null,
-      lastChangeOwn: false,
-      canceling: false,
-    }
-  }
-
-  // A scan the user answered no longer waits for the user: what it waited behind is kept, so the Jobs
-  // page can still say it
-  function noteWaitedBehind(job: ScanJob) {
-    if (job.acknowledgedBy && job.blockedBy) job.waitedBehind = job.blockedBy.rootFolderPath
-  }
-
-  function applyTo(job: ScanJob, event: JobEventEnvelope) {
-    const { payload } = event
-    const status = STATUS_OF_SERVER[textOf(payload.status) ?? '']
-    keepEnd(job, status, payload)
-    if (status) job.status = status
-    const ended = job.status !== 'queued' && job.status !== 'running'
-    if (!job.endedAs) job.finishedAt = ended ? new Date(deps.now()).toISOString() : null
-    if (job.status !== 'queued' && job.blockedBy) job.waitedBehind = job.blockedBy.rootFolderPath
-    job.blockedBy = job.status === 'queued' ? (blockerOf(payload.blockedBy) ?? job.blockedBy) : null
-    job.foundAtOpen = false
-    if (job.status === 'done') {
-      job.itemCount = numberOf(payload.count)
-      job.warningCount = numberOf(payload.warningCount)
-    }
-    if (job.status === 'failed') {
-      job.error = textOf(payload.error)
-      job.errorReason = textOf(payload.errorReason)
-    }
-    if (job.status === 'replaced') job.replacedBy = textOf(payload.replacedBy)
-    if (typeof payload.settledAutomatically === 'boolean')
-      job.settledAutomatically = payload.settledAutomatically
-    if (ended) job.canceling = false
-    job.origin = event.origin ?? job.origin
-    job.joinedBy = originsOf(payload.joinedBy)
-    job.acknowledgedBy = (payload.acknowledgedBy as JobEventOrigin | null) ?? null
-    noteWaitedBehind(job)
-    // A drop is the server's own change: it says nothing of who ended the scan, which the end keeps
-    if (!job.endedAs) job.lastChangeBy = event.lastChangeBy
-    job.eventId = event.eventId
-    job.lastChangeOwn = isOwnChange(event.triggeredBy, deps.own())
-  }
+  const applyTo = (job: ScanJob, event: JobEventEnvelope) =>
+    applyEventToScanJob(job, event, deps.now(), deps.own())
 
   function applyEvent(event: JobEventEnvelope) {
     if (!event.jobExternalId) return
