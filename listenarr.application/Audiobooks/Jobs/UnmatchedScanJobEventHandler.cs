@@ -91,7 +91,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
 
         // Idempotent by the scan's external id: the same start again (a retry, another tab) answers the scan it led to
         // and acts on nothing. origin is null for the old endpoint, which has no browser behind it, and that endpoint
-        // has no resend: it is always a first send. resend: the tab sends it again after no answer; it changes only
+        // has no resend flag, so it passes resend: true (an id it repeats can only be a retry). resend: the tab sends it again after no answer; it changes only
         // what a start of an id whose scan already ended is answered (see UnmatchedScanQueueService.EnqueueAsync)
         public async Task<JobHandlerResult> StartAsync(
             int rootFolderId,

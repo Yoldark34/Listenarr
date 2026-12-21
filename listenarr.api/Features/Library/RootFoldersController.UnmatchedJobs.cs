@@ -29,8 +29,8 @@ namespace Listenarr.Api.Features.Library;
 /// Required: it is the start's idempotency key, so sending the same start again returns the same job
 /// instead of a second scan. The answer's jobExternalId names the scan the start runs as: this UUID, or,
 /// when the folder is already being scanned (another tab or browser), that scan's UUID, which the page
-/// then follows (this UUID is kept as an id of that scan while it is held). This endpoint has no resend: every
-/// call is a first send.
+/// then follows (this UUID is kept as an id of that scan while it is held). This endpoint cannot tell a resend from a first
+/// send, so a start whose id is already known is answered as a resend.
 /// </summary>
 public sealed record UnmatchedScanStartRequest(
     [property: JsonPropertyName("jobExternalId")] Guid? JobExternalId);
@@ -132,9 +132,10 @@ public partial class RootFoldersController
                 (string)error.Details!["status"]!,
                 (error.Details["replacedBy"] as Guid?)?.ToString(),
                 error.Details["errorReason"] as string)),
+            // The handler's own message: another folder's id, or an id that led to a scan that ended
             _ => Conflict(new
             {
-                message = "This job external id is already used for another root folder.",
+                message = error.Message,
                 code = "unmatched_scan_job_external_id_conflict"
             }),
         };

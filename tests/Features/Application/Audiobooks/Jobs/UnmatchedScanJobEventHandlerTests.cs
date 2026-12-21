@@ -79,6 +79,7 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
 
             Assert.Equal(409, conflict.Status);
             Assert.Equal(JobEventErrorCodes.JobIdConflict, Assert.IsType<JobEventError>(conflict.Body).Code);
+            Assert.Contains("another root folder", Assert.IsType<JobEventError>(conflict.Body).Message);
             Assert.Equal(latest, harness.Events.LatestEventId(JobEventTypes.UnmatchedScan));
         }
 
@@ -319,6 +320,8 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
             Assert.Equal(409, answered.Status);
             var error = Assert.IsType<JobEventError>(answered.Body);
             Assert.Equal(code, error.Code);
+            // Each says what is wrong with the id: a reused id is not an id of another folder
+            if (!resend) Assert.DoesNotContain("another root folder", error.Message);
             if (resend)
             {
                 Assert.Equal(scan, error.Details![UnmatchedScanJobEventHandler.ScanJobExternalIdDetail]);

@@ -446,6 +446,38 @@ namespace Listenarr.Tests.Features.Api.Features.Library
             Assert.False(queue.TryFindJob(jobExternalId, out _));
         }
 
+        // The old endpoint never gave a reused id another meaning than a retry, and it cannot say which it is: a
+        // start whose id is already known is answered as a resend. A held scan that ended is told how it ended
+        [Fact]
+        public async Task ScanUnmatched_TheSameIdAgainAfterItsScanEnded_IsToldHowItEnded_NotAConflictOfIds()
+        {
+            var queue = RealQueue();
+            var (controller, folder) = ScanControllerOn(queue);
+            var jobExternalId = Guid.NewGuid();
+            await controller.ScanUnmatched(folder.Id, new UnmatchedScanStartRequest(jobExternalId));
+            Assert.True(queue.TryFindJob(jobExternalId, out var job));
+            queue.UpdateJob(job!.Id, UnmatchedScanStatus.Completed, new List<UnmatchedFileResult>());
+
+            var answer = ConflictOf(await controller.ScanUnmatched(folder.Id, new UnmatchedScanStartRequest(jobExternalId)));
+
+            Assert.Equal("unmatched_scan_job_ended", answer.GetProperty("code").GetString());
+            Assert.Equal(UnmatchedScanStatus.Completed, answer.GetProperty("status").GetString());
+            Assert.Equal(jobExternalId.ToString(), answer.GetProperty("jobExternalId").GetString());
+        }
+
+        [Fact]
+        public async Task ScanUnmatched_TheSameIdAgainWhileItsScanIsActive_AnswersThatScan()
+        {
+            var queue = RealQueue();
+            var (controller, folder) = ScanControllerOn(queue);
+            var jobExternalId = Guid.NewGuid();
+            await controller.ScanUnmatched(folder.Id, new UnmatchedScanStartRequest(jobExternalId));
+
+            var answer = AnswerOf(await controller.ScanUnmatched(folder.Id, new UnmatchedScanStartRequest(jobExternalId)));
+
+            Assert.Equal(jobExternalId.ToString(), answer.GetProperty("jobExternalId").GetString());
+        }
+
         [Fact]
         public async Task ScanUnmatched_NonScannableStorage_RejectsBeforeQueuePublication()
         {
@@ -501,7 +533,7 @@ namespace Listenarr.Tests.Features.Api.Features.Library
             using var db = CreateDb();
             var queue = new Mock<IUnmatchedScanQueueService>(MockBehavior.Strict);
             var jobExternalId = Guid.NewGuid();
-            queue.Setup(service => service.EnqueueAsync(svc.Store[0].Path, jobExternalId))
+            queue.Setup(service => service.EnqueueAsync(svc.Store[0].Path, jobExternalId, null, true))
                 .ReturnsAsync(new UnmatchedScanStartResult(jobExternalId, UnmatchedScanStartOutcome.Started, null));
             var storageHealthResolver = new Mock<IRootFolderStorageHealthResolver>(MockBehavior.Strict);
             storageHealthResolver
@@ -608,7 +640,7 @@ namespace Listenarr.Tests.Features.Api.Features.Library
         {
             var requested = Guid.NewGuid();
             var (controller, queue, folder) = ScanController();
-            queue.Setup(service => service.EnqueueAsync(folder.Path, requested))
+            queue.Setup(service => service.EnqueueAsync(folder.Path, requested, null, true))
                 .ThrowsAsync(new UnmatchedScanJobExternalIdConflictException(requested));
 
             var result = await controller.ScanUnmatched(folder.Id, new UnmatchedScanStartRequest(requested));
@@ -617,6 +649,22 @@ namespace Listenarr.Tests.Features.Api.Features.Library
             Assert.Equal(
                 "unmatched_scan_job_external_id_conflict",
                 JsonSerializer.SerializeToElement(conflict.Value).GetProperty("code").GetString());
+        }
+
+        // Its own message: a reused id of the same folder is not an id of another folder
+        [Fact]
+        public async Task ScanUnmatched_AnIdThatLedToAScanThatEnded_SaysSo_NotThatItBelongsToAnotherFolder()
+        {
+            var requested = Guid.NewGuid();
+            var (controller, queue, folder) = ScanController();
+            queue.Setup(service => service.EnqueueAsync(folder.Path, requested, null, true))
+                .ThrowsAsync(new UnmatchedScanJobIdReusedException(requested));
+
+            var result = await controller.ScanUnmatched(folder.Id, new UnmatchedScanStartRequest(requested));
+
+            var conflict = JsonSerializer.SerializeToElement(Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(result).Value);
+            Assert.DoesNotContain("another root folder", conflict.GetProperty("message").GetString());
+            Assert.Contains("ended", conflict.GetProperty("message").GetString());
         }
 
         private static UnmatchedScanQueueService RealQueue(TimeProvider? clock = null) =>

@@ -394,7 +394,12 @@ namespace Listenarr.Api.Features.Library
         {
             if (request?.JobExternalId is not { } jobExternalId || jobExternalId == Guid.Empty)
                 return BadRequest(new { message = "A scan needs a job external id.", code = "unmatched_scan_job_external_id_invalid" });
-            return AnswerUnmatchedStart(await _unmatchedScans.StartAsync(id, jobExternalId, null, HttpContext?.RequestAborted ?? default), jobExternalId);
+            return AnswerUnmatchedStart(
+                // A start of an id the server already knows can only be a retry under this API, which never gave a reused id
+                // another meaning, and it cannot say whether it is one: so it is answered as a resend (an ended scan is told
+                // how it ended, an active one answers its state). An id nothing is known of starts as ever
+                await _unmatchedScans.StartAsync(id, jobExternalId, null, HttpContext?.RequestAborted ?? default, resend: true),
+                jobExternalId);
         }
 
         /// <summary>
