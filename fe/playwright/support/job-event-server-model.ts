@@ -127,6 +127,8 @@ export type Scan = {
   // Completed on the server with nobody told: its events say it runs until a page asks
   unseenEnd?: { items: LibraryImportUnmatchedFile[] }
   held: boolean
+  // The ids of the starts that joined it, kept so a start sent again is answered with this scan or its end
+  joinedIds: Set<string>
   // The answer to the first start that joined it was lost (`loseFirstStartAnswer`)
   startAnswerLost?: boolean
   options: LibraryImportScanJobOptions
