@@ -134,6 +134,9 @@ export interface JobCommandBody {
   jobType: string
   command: string
   payload: unknown
+  // False on the first send, true on each later send of the same command: the server tells a lost first
+  // send from a lost answer
+  resend: boolean
 }
 
 export interface JobQueryBody {

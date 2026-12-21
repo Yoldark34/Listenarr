@@ -42,6 +42,7 @@ describe('job events: commands and queries', () => {
         jobType: TYPE,
         command: 'start',
         payload: START,
+        resend: false,
       },
     ])
   })
@@ -70,7 +71,20 @@ describe('job events: commands and queries', () => {
 
     await expect(answered).resolves.toEqual({ status: 'Canceled' })
     expect(t.sentCommands).toHaveLength(3)
-    expect(new Set(t.sentCommands.map((body) => JSON.stringify(body))).size).toBe(1)
+    // The same command each time; the server tells a lost first send from a lost answer by `resend`
+    const [first, ...resent] = t.sentCommands
+    expect(first!.resend).toBe(false)
+    for (const body of resent) expect(body).toEqual({ ...first, resend: true })
+  })
+
+  it('sends resend false on the first send of every command, and never on a repeated command', async () => {
+    const t = setUpService()
+    t.answerCommand('cancel', () => ({ status: 'Canceled' }))
+
+    await t.service.command(TYPE, 'cancel', { jobExternalId: 'scan-a' })
+    await t.service.command(TYPE, 'cancel', { jobExternalId: 'scan-a' })
+
+    expect(t.sentCommands.map((body) => body.resend)).toEqual([false, false])
   })
 
   it('does not send a refused command again, and gives the refusal with its code', async () => {

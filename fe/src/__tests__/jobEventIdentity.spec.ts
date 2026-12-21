@@ -41,9 +41,32 @@ describe('who a tab is for the server', () => {
   })
 
   it('makes a new tab id when the tab has none, and reads one a duplicated tab copied', () => {
-    sessionStorage.setItem('listenarr.sessionId', 'copied-id')
+    const copied = '0b6f1c52-8d0e-4c0e-9d57-3f0c2d9a7b11'
+    sessionStorage.setItem('listenarr.sessionId', copied)
 
-    expect(getSessionId()).toBe('copied-id')
+    expect(getSessionId()).toBe(copied)
+  })
+
+  it.each([
+    ['browser id', 'listenarr.browserId', () => localStorage, getBrowserId],
+    ['tab id', 'listenarr.sessionId', () => sessionStorage, getSessionId],
+  ])(
+    'replaces a stored %s that is not a UUID with a new one: the server refuses anything else',
+    (_name, key, storage, read) => {
+      storage().setItem(key, 'copied-id')
+
+      const made = read()
+
+      expect(made).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+      expect(storage().getItem(key)).toBe(made)
+    },
+  )
+
+  it('keeps a stored UUID whatever its case', () => {
+    const stored = '0B6F1C52-8D0E-4C0E-9D57-3F0C2D9A7B11'
+    localStorage.setItem('listenarr.browserId', stored)
+
+    expect(getBrowserId()).toBe(stored)
   })
 
   it('still answers when storage is blocked, with an id of its own for the life of the page', () => {

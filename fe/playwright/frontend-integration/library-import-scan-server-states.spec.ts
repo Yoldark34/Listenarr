@@ -103,6 +103,35 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     expect(api.calls('failLibraryImportScan-lost')).toHaveLength(0)
   })
 
+  // The server joined the start to another browser's scan, but its answer was lost; that scan ended since
+  // and the page missed its event: the start sent again is answered with how the scan ended
+  test('a joining start whose answer was lost shows the end of the joined scan when it is sent again', async ({
+    page,
+    api,
+  }) => {
+    await page.clock.install()
+    const scan = await api.stubLibraryImportScanJob(incoming.id, 'joined', {
+      startedElsewhere: true,
+      loseFirstStartAnswer: true,
+    })
+    await openLibraryImport(page, api)
+    await pauseClock(page)
+    api.jobEvents.mute(api.hubOf(page))
+    await page.getByTestId('scan-button').click()
+    await expect.poll(() => api.calls('startLibraryImportScan-joined').length).toBe(1)
+    scan.finish([incomingBook])
+    await expect.poll(() => api.jobEvents.eventCount).toBeGreaterThan(1)
+
+    await runClockUntil(page, () => api.calls('startLibraryImportScan-joined').length > 1)
+
+    // The page asked again and says what happened to the scan it joined; it started none of its own
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await expect(scanError(page)).toHaveCount(0)
+    expect(
+      api.calls('startLibraryImportScan-joined').map((call) => call.request.body.resend),
+    ).toEqual([false, true])
+  })
+
   // The cancel is shown at once: the server not answering it leaves the scan canceling, blocked, until
   // the request is sent again and answered
   test('a cancel the server does not answer is sent again, and ends the scan once answered', async ({

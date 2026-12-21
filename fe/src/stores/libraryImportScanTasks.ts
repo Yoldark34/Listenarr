@@ -249,8 +249,9 @@ export function createScanTasks(context: ScanTaskContext) {
     starting.value = { jobExternalId, rootFolderId: folderId, startedAt, cancelRequested: false }
     try {
       const { outcome, job } = await scanJobs.start(folderId, jobExternalId)
-      // A start that joined another browser's scan made none of its own: that scan runs on
-      if (starting.value?.cancelRequested && outcome !== 'joined')
+      // A start that joined another browser's scan made none of its own: that scan runs on; one answered with
+      // the end of its scan has nothing left to cancel
+      if (starting.value?.cancelRequested && outcome !== 'joined' && outcome !== 'ended')
         void scanJobs.cancel(job.jobExternalId).catch(logCancelFailure)
     } catch (startError) {
       failedStart.value = failedStartOf(jobExternalId, folderId, startedAt, startError)

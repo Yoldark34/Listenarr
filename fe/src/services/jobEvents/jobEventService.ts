@@ -89,11 +89,11 @@ export function createJobEventService(deps: JobEventServiceDeps) {
   async function withResend<T>(
     jobType: string,
     request: string,
-    send: () => Promise<T>,
+    send: (resend: boolean) => Promise<T>,
   ): Promise<T> {
     for (let sent = 0; ; sent++) {
       try {
-        const answer = await send()
+        const answer = await send(sent > 0)
         connectionAnswered()
         return answer
       } catch (error) {
@@ -121,13 +121,14 @@ export function createJobEventService(deps: JobEventServiceDeps) {
 
   function command<T>(jobType: string, name: string, payload: unknown): Promise<T> {
     // Both ids, always, from here: no store adds them and none can forget them
-    return withResend(jobType, name, () =>
+    return withResend(jobType, name, (resend) =>
       deps.transport.command({
         browserId: deps.browserId(),
         sessionId: deps.sessionId(),
         jobType,
         command: name,
         payload,
+        resend,
       }),
     ) as Promise<T>
   }

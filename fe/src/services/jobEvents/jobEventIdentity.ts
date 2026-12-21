@@ -29,10 +29,14 @@ import { randomUuid } from '@/utils/uuid'
 // What storage is blocked for: an id for the life of the page, so the tab still has one
 const idsOfThisPage = new Map<string, string>()
 
+// The server refuses any other id (400 invalid_payload): a stored value that is no UUID (an older
+// version, another script) is replaced
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 function idKept(storage: Storage | undefined, key: string): string {
   try {
     const kept = storage?.getItem(key)
-    if (kept) return kept
+    if (kept && UUID_PATTERN.test(kept)) return kept
     const made = randomUuid()
     storage?.setItem(key, made)
     return made

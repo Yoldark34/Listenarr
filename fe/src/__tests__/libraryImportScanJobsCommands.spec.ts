@@ -162,6 +162,104 @@ describe('the commands of a tab', () => {
       },
     )
 
+    describe('a resent start the server answers job_ended', () => {
+      const ended =
+        (status: string, extra: Record<string, unknown> = {}) =>
+        () => {
+          throw refusal(409, 'job_ended', {
+            jobExternalId: 'new-job-1',
+            scanJobExternalId: 'their-scan',
+            status,
+            replacedBy: null,
+            errorReason: null,
+            ...extra,
+          })
+        }
+
+      it.each([
+        ['Canceled', 'canceled', {}],
+        ['Completed', 'done', {}],
+        ['Failed', 'failed', { errorReason: 'folder-inaccessible' }],
+        ['Replaced', 'replaced', { replacedBy: 'newer-scan' }],
+        ['Expired', 'expired', {}],
+      ])(
+        'shows the end of the scan it led to (%s), as an event ending it, and starts nothing',
+        async (status, shown, extra) => {
+          const t = setUp()
+          t.answers.command.set('start', ended(status, extra))
+
+          const answer = await t.jobs.start(1)
+
+          expect(answer).toMatchObject({ outcome: 'ended', job: { jobExternalId: 'their-scan' } })
+          expect(t.jobs.jobOf('their-scan')).toMatchObject({
+            status: shown,
+            rootFolderId: 1,
+            errorReason: extra.errorReason ?? null,
+            replacedBy: extra.replacedBy ?? null,
+            foundAtOpen: false,
+            joinedBy: [own],
+          })
+          expect(t.jobs.jobs.map((job) => job.jobExternalId)).toEqual(['their-scan'])
+          expect(t.commands).toHaveLength(1)
+        },
+      )
+
+      it('tells the stores the scan ended, as it went from running to its end', async () => {
+        const t = setUp()
+        t.answers.command.set('start', ended('Completed'))
+
+        await t.jobs.start(1)
+
+        expect(t.changes).toHaveLength(1)
+        expect(t.changes[0]).toMatchObject({
+          job: { status: 'done' },
+          before: { status: 'running' },
+        })
+      })
+
+      it('ends the scan the tab already knows, whatever the server says of the start itself', async () => {
+        const t = setUp()
+        t.jobs.applyEvent(
+          queued(3, { status: 'Processing' }, { jobExternalId: 'their-scan', origin: other }),
+        )
+        t.answers.command.set('start', ended('Canceled'))
+
+        await t.jobs.start(1)
+
+        expect(t.jobs.jobOf('their-scan')).toMatchObject({ status: 'canceled', origin: other })
+        expect(t.changes.at(-1)).toMatchObject({ before: { status: 'running' } })
+      })
+
+      it('names the scan of the start itself when the server names no joined scan', async () => {
+        const t = setUp()
+        t.answers.command.set('start', () => {
+          throw refusal(409, 'job_ended', {
+            jobExternalId: 'new-job-1',
+            status: 'Failed',
+            errorReason: 'folder-inaccessible',
+          })
+        })
+
+        await t.jobs.start(1)
+
+        expect(t.jobs.jobOf('new-job-1')).toMatchObject({
+          status: 'failed',
+          origin: own,
+          joinedBy: [],
+        })
+      })
+
+      it('stays a refusal when the server gives no end to show', async () => {
+        const t = setUp()
+        t.answers.command.set('start', () => {
+          throw refusal(409, 'job_ended', { jobExternalId: 'new-job-1', status: 'Queued' })
+        })
+
+        await expect(t.jobs.start(1)).rejects.toMatchObject({ code: 'job_ended' })
+        expect(t.jobs.jobs).toHaveLength(0)
+      })
+    })
+
     it('does not ask the server for a folder the page does not have', async () => {
       const t = setUp()
 
@@ -305,6 +403,27 @@ describe('the commands of a tab', () => {
   })
 
   describe('fail', () => {
+    it('is a refusal, only logged, when the tab is no participant of the scan', async () => {
+      const t = setUp()
+      t.jobs.applyEvent(queued(0, {}, { origin: other }))
+      t.answers.command.set('fail', () => {
+        throw refusal(403, 'not_a_participant')
+      })
+
+      await expect(t.jobs.fail('scan-a', 'start-unanswered')).resolves.toBeUndefined()
+      expect(t.jobs.jobOf('scan-a')).toMatchObject({ status: 'queued' })
+    })
+
+    it('still gives another failure of the command to its caller', async () => {
+      const t = setUp()
+      t.jobs.applyEvent(queued(0))
+      t.answers.command.set('fail', () => {
+        throw new Error('network down')
+      })
+
+      await expect(t.jobs.fail('scan-a', 'start-unanswered')).rejects.toThrow('network down')
+    })
+
     it('reports a scan the page gave up on, with its reason, and has it failed', async () => {
       const t = setUp()
       t.jobs.applyEvent(queued(0))

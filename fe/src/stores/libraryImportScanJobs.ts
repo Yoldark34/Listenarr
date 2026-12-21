@@ -17,6 +17,7 @@
  */
 import { keepEnd } from '@/stores/libraryImportScanJobEnd'
 import { reactive } from 'vue'
+import { logger } from '@/utils/logger'
 import { compareJobEventIds, parseJobEventId } from '@/services/jobEvents/jobEventId'
 import { SCAN_HISTORY_SHOWN } from '@/utils/libraryImportScanTask'
 import { isOwnChange } from '@/utils/libraryImportScanJobActors'
@@ -438,6 +439,85 @@ export function createScanJobs(deps: ScanJobsDeps) {
     announce(job, before, null)
   }
 
+  // A scan the page knows only from a command's answer: it runs until the server says otherwise
+  function newRunningJob(
+    jobExternalId: string,
+    folder: FolderRef,
+    status: 'queued' | 'running',
+    blockedBy: ScanJob['blockedBy'],
+  ): ScanJob {
+    return {
+      jobExternalId,
+      rootFolderId: folder.id,
+      rootFolderPath: folder.path,
+      status,
+      startedAt: new Date(deps.now()).toISOString(),
+      finishedAt: null,
+      itemCount: null,
+      warningCount: null,
+      error: null,
+      errorReason: null,
+      replacedBy: null,
+      blockedBy,
+      waitedBehind: null,
+      foundAtOpen: false,
+      settledAutomatically: false,
+      origin: null,
+      joinedBy: [],
+      acknowledgedBy: null,
+      lastChangeBy: null,
+      eventId: null,
+      lastChangeOwn: true,
+      canceling: false,
+    }
+  }
+
+  // A start the server answers 409 job_ended (it was sent again, and the scan it led to is over): the
+  // answer's details say how it ended. Null when they say no end the page can show
+  function endOfStartRefused(error: unknown, jobExternalIdMade: string) {
+    const { body } = error as { body?: { details?: Record<string, unknown> } }
+    const details = isObject(body?.details) ? body.details : null
+    const status = STATUS_OF_SERVER[textOf(details?.status) ?? '']
+    if (!details || !status || status === 'queued' || status === 'running') return null
+    return {
+      status,
+      jobExternalId:
+        textOf(details.scanJobExternalId) ?? textOf(details.jobExternalId) ?? jobExternalIdMade,
+      replacedBy: textOf(details.replacedBy),
+      errorReason: textOf(details.errorReason),
+    }
+  }
+
+  // The end of the scan a resent start led to, shown as an event that ends the scan would: the scan is
+  // made when the tab did not know it, then ends, so every store sees it end
+  function showEndOfStart(
+    folder: FolderRef,
+    jobExternalIdMade: string,
+    end: NonNullable<ReturnType<typeof endOfStartRefused>>,
+  ) {
+    let job = state.byId[end.jobExternalId]
+    if (!job) {
+      state.byId[end.jobExternalId] = newRunningJob(end.jobExternalId, folder, 'running', null)
+      job = state.byId[end.jobExternalId]!
+    }
+    const before = { ...job }
+    // The start was this tab's: the scan is its own, or the one it joined (that the answer lost)
+    const me = deps.own()
+    if (end.jobExternalId === jobExternalIdMade) job.origin = job.origin ?? me
+    else if (!job.joinedBy.some((who) => isOwnChange(who, me))) job.joinedBy = [...job.joinedBy, me]
+    job.status = end.status
+    job.finishedAt = new Date(deps.now()).toISOString()
+    job.canceling = false
+    job.blockedBy = null
+    job.foundAtOpen = false
+    job.replacedBy = end.replacedBy
+    if (end.status === 'failed') job.errorReason = end.errorReason
+    job.lastChangeOwn = true
+    rememberSeenEnded(job)
+    announce(job, before, null)
+    return { outcome: 'ended', job }
+  }
+
   // The refusals of a start the page can say in words, kept with the server's code
   const START_REFUSAL_CODES = [
     'root_folder_not_found',
@@ -458,6 +538,10 @@ export function createScanJobs(deps: ScanJobsDeps) {
       })) as Record<string, unknown>
     } catch (error) {
       const { code } = error as { code?: string }
+      if (code === 'job_ended') {
+        const end = endOfStartRefused(error, jobExternalIdMade)
+        if (end) return showEndOfStart(folder, jobExternalIdMade, end)
+      }
       if (code && START_REFUSAL_CODES.includes(code))
         throw new ScanStartRefused(code, (error as Error).message)
       throw error
@@ -468,31 +552,12 @@ export function createScanJobs(deps: ScanJobsDeps) {
     const blockedBy = blockerOf(answer.blockedBy)
     let job = state.byId[jobExternalId]
     if (!job) {
-      job = {
+      state.byId[jobExternalId] = newRunningJob(
         jobExternalId,
-        rootFolderId: folder.id,
-        rootFolderPath: folder.path,
-        status: outcome === 'queued' || blockedBy ? 'queued' : 'running',
-        startedAt: new Date(deps.now()).toISOString(),
-        finishedAt: null,
-        itemCount: null,
-        warningCount: null,
-        error: null,
-        errorReason: null,
-        replacedBy: null,
+        folder,
+        outcome === 'queued' || blockedBy ? 'queued' : 'running',
         blockedBy,
-        waitedBehind: null,
-        foundAtOpen: false,
-        settledAutomatically: false,
-        origin: null,
-        joinedBy: [],
-        acknowledgedBy: null,
-        lastChangeBy: null,
-        eventId: null,
-        lastChangeOwn: true,
-        canceling: false,
-      }
-      state.byId[jobExternalId] = job
+      )
       job = state.byId[jobExternalId]!
     }
     // The answer says who started the scan, who joined it and where the events stand (an event that
@@ -525,10 +590,15 @@ export function createScanJobs(deps: ScanJobsDeps) {
   }
 
   async function fail(jobExternalId: string, reason: string) {
-    const answer = (await deps.command('fail', { jobExternalId, reason })) as Record<
-      string,
-      unknown
-    >
+    let answer: Record<string, unknown>
+    try {
+      answer = (await deps.command('fail', { jobExternalId, reason })) as Record<string, unknown>
+    } catch (error) {
+      // Another browser's scan is not this tab's to fail: a refusal, nothing changes
+      if ((error as { code?: string }).code !== 'not_a_participant') throw error
+      logger.debug(`[libraryImport] The server refused to fail ${jobExternalId}: not a participant`)
+      return
+    }
     const job = state.byId[jobExternalId]
     if (!job) return
     applyAnswer(job, answer)

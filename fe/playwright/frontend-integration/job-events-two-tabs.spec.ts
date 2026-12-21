@@ -148,12 +148,12 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     api,
   }) => {
     await api.stubAccount(signedIn)
-    const browserId = 'browser-of-the-page'
+    const browserId = '6f1d1f3e-7f0a-4d6e-8d5f-2f8f1b9a3c40'
     await page.addInitScript(
       ([key, id]) => localStorage.setItem(key!, id!),
       [BROWSER_ID_STORAGE_KEY, browserId],
     )
-    const answeringTab = { browserId, sessionId: 'tab-that-answered' }
+    const answeringTab = { browserId, sessionId: '0c9e7d1a-2b4f-4a8e-9c3d-5e6f7a8b9c01' }
     await api.stubLibraryImportScanJob(incoming.id, 'queued', {
       startedElsewhere: true,
       startedBy: answeringTab,

@@ -90,6 +90,11 @@ export type LibraryImportScanJobOptions = {
   holdStartUntil?: Promise<unknown>
   /** The server refuses the start with this code and message (the folder cannot be scanned, ...). */
   refuseStartWith?: { statusCode: number; code: string; message: string }
+  /**
+   * The server does what the first send of a start asks (the scan joined) but its answer never reaches the
+   * page: the page sends it again, with `resend: true`.
+   */
+  loseFirstStartAnswer?: boolean
   /** The cancel's answer is held back until this settles: the page's cancel is on its way meanwhile. */
   holdCancelUntil?: Promise<unknown>
   /** The scan ends at once with these items, as soon as it is started. */
@@ -122,6 +127,8 @@ export type Scan = {
   // Completed on the server with nobody told: its events say it runs until a page asks
   unseenEnd?: { items: LibraryImportUnmatchedFile[] }
   held: boolean
+  // The answer to the first start that joined it was lost (`loseFirstStartAnswer`)
+  startAnswerLost?: boolean
   options: LibraryImportScanJobOptions
 }
 

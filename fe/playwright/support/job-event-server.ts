@@ -334,11 +334,42 @@ export class JobEventServer {
         joined.lastChangeBy = actor
         await this.emit(joined, actor, 'changed')
       }
+      if (joined.options.loseFirstStartAnswer && !joined.startAnswerLost) {
+        joined.startAnswerLost = true
+        return unreachableReply
+      }
       return {
         body: this.answer(joined, {
           outcome: 'joined',
           blockedBy: joined.blockedBy ?? ELSEWHERE_BLOCKER,
         }),
+      }
+    }
+    // A start sent again whose joined scan ended since: the answer is how it ended, never a new scan
+    const resend = (request.body as { resend?: boolean }).resend === true
+    const joinedThatEnded = this.scans.find(
+      (scan) =>
+        scan.rootFolderId === rootFolderId &&
+        scan.held &&
+        scan.options.startedElsewhere &&
+        !isActive(scan.status) &&
+        scan.joinedBy.some((who) => sameActor(who, actor)),
+    )
+    if (resend && joinedThatEnded) {
+      this.note(aliasOf('startLibraryImportScan', joinedThatEnded), request, {})
+      return {
+        statusCode: 409,
+        body: {
+          code: 'job_ended',
+          message: 'This scan already ended',
+          details: {
+            jobExternalId: sent,
+            scanJobExternalId: joinedThatEnded.id,
+            status: joinedThatEnded.status,
+            replacedBy: joinedThatEnded.replacedBy ?? null,
+            errorReason: joinedThatEnded.errorReason ?? null,
+          },
+        },
       }
     }
     if (this.failedBeforeStart.has(sent))
