@@ -46,15 +46,15 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
     api,
   }) => {
     await page.clock.install()
-    await openLibraryImport(page, api)
-    await api.gotoSynced(page, '/jobs')
+    // One page load; the page asks the server again each time it is shown in the app
+    await showJobsPage(page, api)
     const table = page.getByTestId('jobs-table')
     const frame = page.getByTestId('jobs-frame')
     const empty = await settledBox(frame)
 
     // Many jobs, as the server lists them
     await serverJobs(api, MANY_JOBS, 0)
-    await api.gotoSynced(page, '/jobs')
+    await showJobsPage(page, api)
     await expect(page.getByTestId('job-row')).toHaveCount(MANY_JOBS)
 
     const manyJobs = await settledBox(frame)
@@ -66,11 +66,14 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
     await expect(page.getByTestId('jobs-legend')).toBeInViewport()
     await expect(page.getByTestId('jobs-count')).toHaveText(`${MANY_JOBS} jobs`)
 
-    // The page may scroll smoothly: measured once the table is at its end
-    await table.evaluate((grid) => grid.scrollTo(0, grid.scrollHeight))
+    // The page may scroll smoothly, and the rows' heights settle as they are measured, so the end
+    // moves: each read scrolls to the end as it is now, and holds once the table is there
     await expect
       .poll(() =>
-        table.evaluate((grid) => grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 1),
+        table.evaluate((grid) => {
+          grid.scrollTo(0, grid.scrollHeight)
+          return grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 1
+        }),
       )
       .toBe(true)
     // Inside the grid's own border

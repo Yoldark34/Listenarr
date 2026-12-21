@@ -77,6 +77,10 @@ export type LibraryImportScanJobOptions = {
    * joins it, answered with its id. The server holds it from the moment it is stubbed.
    */
   startedElsewhere?: boolean
+  /** Who started the held scan, when it is not another browser: a tab of the page's own browser, say. */
+  startedBy?: Actor
+  /** Who already answered the question of a queued scan ("Queue my scan"). */
+  acknowledgedBy?: Actor
   /**
    * The job is the page's own, but another job (of any folder) is active ahead of it: the start answers
    * `queued` with this blocker, until `run`.

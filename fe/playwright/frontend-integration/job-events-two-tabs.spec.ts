@@ -78,6 +78,9 @@ async function goInApp(page: Page, url: string) {
   }, url)
 }
 
+// Where the app keeps the id of the browser (shared by its tabs), for a test that makes the server know it
+const BROWSER_ID_STORAGE_KEY = 'listenarr.browserId'
+
 const BADGE = '[data-testid="jobs-menu"] .notification-badge'
 
 const attentionToast = (page: Page) =>
@@ -101,17 +104,28 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
   })
 
-  test('a scan queued in one tab toasts there only, and the question is answered once for every tab', async ({
+  test('a scan queued in one tab toasts there only, and the other tab lists it waiting', async ({
     page,
     api,
   }) => {
     const otherTab = await openTab(page, api, '/jobs')
     await page.bringToFront()
     await startQueuedAndLeaveForJobs(page, api)
+
     // The toast is the starting tab's alone; the other tab lists the scan, waiting for the user
     await expect(attentionToast(page)).toBeVisible(jobEnd)
-    await expect(otherTab.getByTestId('job-row')).toContainText('Waiting for you')
+    await expect(otherTab.getByTestId('job-row')).toContainText('Waiting for you', jobEnd)
     await expect(toast(otherTab)).toHaveCount(0)
+  })
+
+  test('the question of a queued scan, answered in one tab, is answered for every tab', async ({
+    page,
+    api,
+  }) => {
+    const otherTab = await openTab(page, api, '/jobs')
+    await page.bringToFront()
+    await startQueuedAndLeaveForJobs(page, api)
+    await expect(attentionToast(page)).toBeVisible(jobEnd)
 
     // The question is asked where the scan's folder is shown, and answered there. The tab goes there in
     // the app, as a user does: a page load costs seconds on a loaded machine, and none is the point
@@ -125,11 +139,33 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     const scanRow = otherTab.getByTestId('job-row')
     await expect(scanRow).toContainText('Scanning Incoming', jobEnd)
     await expect(scanRow).not.toContainText('Waiting for you')
-    // A tab opened afterwards does not ask: "no question" is checked once the tab shows the scan of its
-    // folder (the wheel), which it draws only when it knows the scan's state
-    const thirdTab = await openTab(page, api, `/library-import?rootFolder=${incoming.id}`)
-    await expect(scanningWheel(thirdTab)).toBeVisible(jobEnd)
-    await expect(waitingModal(thirdTab)).toHaveCount(0)
+  })
+
+  // The state the answer leaves on the server, stubbed: a scan of this browser (another of its tabs
+  // started it), queued behind another browser's, whose question a tab already answered
+  test('a tab opened after the question was answered does not ask it again', async ({
+    page,
+    api,
+  }) => {
+    await api.stubAccount(signedIn)
+    const browserId = 'browser-of-the-page'
+    await page.addInitScript(
+      ([key, id]) => localStorage.setItem(key!, id!),
+      [BROWSER_ID_STORAGE_KEY, browserId],
+    )
+    const answeringTab = { browserId, sessionId: 'tab-that-answered' }
+    await api.stubLibraryImportScanJob(incoming.id, 'queued', {
+      startedElsewhere: true,
+      startedBy: answeringTab,
+      acknowledgedBy: answeringTab,
+      queuedBehind: { rootFolderPath: '/archive', startedAt: '2026-01-01T00:00:00Z' },
+    })
+
+    await openLibraryImport(page, api)
+
+    // The tab shows the scan of its folder (the wheel, drawn once the scan's state is known): no question
+    await expect(scanningWheel(page)).toBeVisible(jobEnd)
+    await expect(waitingModal(page)).toHaveCount(0)
   })
 
   test("a new tab's history is the server's list", async ({ page, api }) => {
