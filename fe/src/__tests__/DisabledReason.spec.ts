@@ -15,8 +15,8 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
-import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import DisabledReason from '@/components/ui/DisabledReason.vue'
 
 function mountWith(reason: string | null | undefined, title = 'Cancel') {
@@ -24,7 +24,7 @@ function mountWith(reason: string | null | undefined, title = 'Cancel') {
     props: { reason, title },
     attrs: { 'data-testid': 'wrap', class: 'job-dismiss-wrap' },
     slots: {
-      default: `<template #default="{ describedby }"><button :disabled="true" :aria-describedby="describedby">Cancel</button></template>`,
+      default: `<button :disabled="true">Cancel</button>`,
     },
   })
 }
@@ -37,22 +37,65 @@ describe('DisabledReason: a disabled button that says why to the keyboard and sc
     expect(wrapper.classes()).toContain('job-dismiss-wrap')
   })
 
-  it('reaches the keyboard: the wrapper is a tab stop named by the reason', () => {
+  // The group is read once: "Cancel, unavailable: <reason>". The button inside carries no second
+  // description of the same reason
+  it('reaches the keyboard: the wrapper is a tab stop named by the action and the reason', () => {
     const wrapper = mountWith('The cancel is on its way')
 
-    const reason = wrapper.get('.visually-hidden')
-    expect(reason.text()).toBe('The cancel is on its way')
     expect(wrapper.attributes('tabindex')).toBe('0')
     expect(wrapper.attributes('role')).toBe('group')
-    expect(wrapper.attributes('aria-labelledby')).toBe(reason.attributes('id'))
+    expect(wrapper.attributes('aria-label')).toBe('Cancel, unavailable: The cancel is on its way')
   })
 
-  it('reaches screen readers: the button is described by the same text', () => {
+  it('says the reason once: no hidden copy of it, and the button is not described by it', () => {
     const wrapper = mountWith('The cancel is on its way')
 
-    expect(wrapper.get('button').attributes('aria-describedby')).toBe(
-      wrapper.get('.visually-hidden').attributes('id'),
-    )
+    expect(wrapper.find('.visually-hidden').exists()).toBe(false)
+    expect(wrapper.attributes('aria-labelledby')).toBeUndefined()
+    expect(wrapper.get('button').attributes('aria-describedby')).toBeUndefined()
+  })
+
+  it('names the group by the reason alone when it has no action name', () => {
+    const wrapper = mount(DisabledReason, { props: { reason: 'Not yet' } })
+
+    expect(wrapper.attributes('aria-label')).toBe('Unavailable: Not yet')
+  })
+
+  describe('when the reason goes while the wrapper holds the focus', () => {
+    afterEach(() => {
+      document.body.innerHTML = ''
+    })
+
+    function focusedWrapper() {
+      const wrapper = mount(DisabledReason, {
+        props: { reason: 'Wait', title: 'Cancel' },
+        slots: { default: '<button>Cancel</button>' },
+        attachTo: document.body,
+      })
+      ;(wrapper.element as HTMLElement).focus()
+      expect(document.activeElement).toBe(wrapper.element)
+      return wrapper
+    }
+
+    it('moves the focus to the button it wraps, which is now enabled', async () => {
+      const wrapper = focusedWrapper()
+
+      await wrapper.setProps({ reason: null })
+      await flushPromises()
+
+      expect(document.activeElement).toBe(wrapper.get('button').element)
+    })
+
+    it('leaves the focus where it is when the wrapper did not hold it', async () => {
+      const wrapper = focusedWrapper()
+      const other = document.createElement('input')
+      document.body.appendChild(other)
+      other.focus()
+
+      await wrapper.setProps({ reason: null })
+
+      expect(document.activeElement).toBe(other)
+    })
   })
 
   it('is plain when the button waits for nothing: no tab stop, no text, the tooltip is the title', () => {
@@ -61,20 +104,8 @@ describe('DisabledReason: a disabled button that says why to the keyboard and sc
 
       expect(wrapper.attributes('tabindex')).toBeUndefined()
       expect(wrapper.attributes('role')).toBeUndefined()
-      expect(wrapper.find('.visually-hidden').exists()).toBe(false)
-      expect(wrapper.get('button').attributes('aria-describedby')).toBeUndefined()
+      expect(wrapper.attributes('aria-label')).toBeUndefined()
       expect(wrapper.attributes('title')).toBe('Cancel')
     }
-  })
-
-  it('gives each wrapper its own id', () => {
-    const wrapper = mount({
-      components: { DisabledReason },
-      template: '<div><DisabledReason reason="One" /><DisabledReason reason="Another" /></div>',
-    })
-
-    const [first, second] = wrapper.findAll('.visually-hidden').map((text) => text.attributes('id'))
-    expect(first).toBeTruthy()
-    expect(first).not.toBe(second)
   })
 })

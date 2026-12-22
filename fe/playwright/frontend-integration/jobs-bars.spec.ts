@@ -87,7 +87,7 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     // do not follow the page clock, so a slow machine would read it half-way)
     await expect(row).toHaveClass(/jobs-row--revealing/)
     await expect(page.getByTestId('jobs-section')).toHaveText(['Finished (1)'])
-    const doneBar = page.getByRole('img', { name: /: done$/ })
+    const doneBar = page.locator('[data-testid="job-bar"][data-state="done"]')
     await expect(doneBar.locator('.status-bar-fill')).toHaveCSS('background-color', GREEN)
     await expect(doneBar.locator('.status-bar-fill')).toHaveCSS('width', /^[1-9]/)
     await page.clock.runFor(REVEAL_MS)
@@ -106,7 +106,7 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
 
     await api.gotoSynced(page, '/jobs')
 
-    await expect(page.getByRole('img', { name: /: done$/ })).toBeVisible()
+    await expect(page.locator('[data-testid="job-bar"][data-state="done"]')).toBeVisible()
     await expect(page.getByTestId('job-change-line')).toHaveCount(0)
   })
 
@@ -135,7 +135,7 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     await expect(menu.getByTestId('job-change-line')).toHaveText(FINISHED_LINE)
     await page.clock.runFor(REVEAL_MS)
     await expect(menu.getByTestId('job-change-line')).toHaveCount(0)
-    await expect(menu.getByRole('img', { name: /: done$/ })).toBeVisible()
+    await expect(menu.locator('[data-testid="job-bar"][data-state="done"]')).toBeVisible()
   })
 
   // Every box the reveal must leave alone: the items or rows and the list holding them

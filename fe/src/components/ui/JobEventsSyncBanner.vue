@@ -23,15 +23,18 @@
     v-if="status.outOfSync"
     ref="root"
     class="job-events-sync-banner"
-    role="alert"
     :style="{ minHeight: `${SYNC_BANNER_MIN_HEIGHT_PX}px` }"
   >
-    <span class="job-events-sync-text">
+    <!-- The alert is the message alone: it does not change from try to try, so it is read once -->
+    <span class="job-events-sync-text" role="alert">
       Couldn't sync jobs with the server. What you see may be out of date. Reload the page (F5) if
       this continues.
     </span>
-    <span v-if="status.trying" class="job-events-sync-progress" data-testid="sync-progress">
-      Trying again ({{ status.trying.attempt }} of {{ status.trying.of }})…
+    <!-- Always in the page, its text changing: a region that appears with its text is often not read -->
+    <span class="job-events-sync-progress" role="status" data-testid="sync-progress">
+      <template v-if="status.trying"
+        >Trying again ({{ status.trying.attempt }} of {{ status.trying.of }})…</template
+      >
     </span>
     <span
       v-if="status.trying?.nextTryAt != null"
@@ -42,8 +45,8 @@
     <button
       type="button"
       class="job-events-sync-button"
-      :disabled="!!status.trying"
-      @click="emit('syncNow')"
+      :aria-disabled="!!status.trying"
+      @click="onSyncNow"
     >
       Sync now
     </button>
@@ -55,7 +58,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { SYNC_BANNER_MIN_HEIGHT_PX } from '@/components/ui/jobEventsSyncBannerLayout'
 import type { SyncStatus } from '@/services/jobEvents/jobEventState'
 
-defineProps<{
+const props = defineProps<{
   status: SyncStatus
   // The clock the countdown runs from (ms since the epoch)
   now: number
@@ -64,6 +67,12 @@ defineProps<{
 // The banner's height, 0 while it is not shown: its text wraps on a narrow screen, so the page below it
 // starts where it ends
 const emit = defineEmits<{ (event: 'syncNow'): void; (event: 'height', height: number): void }>()
+
+// Sync now stays a tab stop while a series runs (aria-disabled, not disabled): the focus the user pressed
+// it with is not lost, and a press does nothing
+function onSyncNow() {
+  if (!props.status.trying) emit('syncNow')
+}
 
 const root = ref<HTMLElement | null>(null)
 let observer: ResizeObserver | null = null
@@ -152,7 +161,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.job-events-sync-button:disabled {
+.job-events-sync-button[aria-disabled='true'] {
   opacity: 0.5;
   cursor: not-allowed;
 }

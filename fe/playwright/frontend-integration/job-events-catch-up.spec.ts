@@ -224,7 +224,11 @@ test.describe('a tab that misses the events of the server (API-stubbed)', () => 
   })
 
   test.describe('when the list keeps failing', () => {
-    const banner = (tab: Page) => tab.getByRole('alert').filter({ hasText: "Couldn't sync jobs" })
+    // The red banner: its message is the alert, its tries a status and its button sit beside it
+    const banner = (tab: Page) =>
+      tab.locator('.job-events-sync-banner').filter({
+        has: tab.getByRole('alert').filter({ hasText: "Couldn't sync jobs" }),
+      })
 
     test('tries again with growing delays, then says so in red, until the list answers', async ({
       page,
@@ -281,7 +285,10 @@ test.describe('a tab that misses the events of the server (API-stubbed)', () => 
       // Sync now tries again, and is disabled meanwhile, its progress shown
       await banner(tab).getByRole('button', { name: 'Sync now' }).click()
       await expect(banner(tab).getByTestId('sync-progress')).toContainText('Trying again')
-      await expect(banner(tab).getByRole('button', { name: 'Sync now' })).toBeDisabled()
+      await expect(banner(tab).getByRole('button', { name: 'Sync now' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      )
 
       // The list answers: the message goes away
       const answered = api.calls('getLibraryImportScanJobs').length

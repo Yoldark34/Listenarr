@@ -203,15 +203,57 @@ describe('LibraryImportScanRunningModal reveal', () => {
 
     for (const button of buttons(wrapper)) {
       expect(button.attributes('disabled')).toBeDefined()
-      expect(button.attributes('title')).toMatch(/results are shown/i)
+      expect(button.element.parentElement!.getAttribute('title')).toMatch(/results are shown/i)
     }
 
     vi.advanceTimersByTime(500)
     await wrapper.vm.$nextTick()
     for (const button of buttons(wrapper)) {
       expect(button.attributes('disabled')).toBeUndefined()
-      expect(button.attributes('title')).toBeUndefined()
+      expect(button.element.parentElement!.getAttribute('title')).toBeNull()
     }
+  })
+
+  // The buttons disable for the reveal, and a browser drops the focus of a button that disables: the
+  // keyboard user would be left on the page behind the modal
+  describe('the focus through the reveal', () => {
+    const mountAttached = () =>
+      mount(LibraryImportScanRunningModal, {
+        props: { scanTask: runningScan('running'), folderName: 'Folder 2', folderPath: '/srv/2' },
+        global: { stubs: { teleport: true } },
+        attachTo: document.body,
+      })
+    const confirm = (wrapper: ReturnType<typeof mountAttached>) =>
+      wrapper.get('.modal-footer [data-modal-save]').element as HTMLElement
+
+    afterEach(() => {
+      document.body.innerHTML = ''
+    })
+
+    it('returns to the confirm button once the reveal is over, when it was lost', async () => {
+      const wrapper = mountAttached()
+      confirm(wrapper).focus()
+      await wrapper.setProps({ scanTask: { ...runningScan('done'), itemCount: 1 } })
+      ;(document.activeElement as HTMLElement).blur()
+      expect(document.activeElement).toBe(document.body)
+
+      vi.advanceTimersByTime(500)
+      await wrapper.vm.$nextTick()
+      await wrapper.vm.$nextTick()
+
+      expect(document.activeElement).toBe(confirm(wrapper))
+    })
+
+    it('does not take the focus when the modal never had it', async () => {
+      const wrapper = mountAttached()
+      await wrapper.setProps({ scanTask: { ...runningScan('done'), itemCount: 1 } })
+
+      vi.advanceTimersByTime(500)
+      await wrapper.vm.$nextTick()
+      await wrapper.vm.$nextTick()
+
+      expect(document.activeElement).toBe(document.body)
+    })
   })
 
   it('keeps its buttons enabled while the scan runs', () => {

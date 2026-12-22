@@ -137,16 +137,14 @@ describe('the footer while the results area is being updated', () => {
     getSavedUnmatchedFiles.mockReset().mockReturnValueOnce(deferred<unknown>().promise)
     await vi.waitFor(() => expect(store.resultsReveal.pending).toBe(true))
 
-    for (const [testId, button] of [
-      ['footer-start-matching-wrap', startMatching()],
-      ['footer-import-wrap', importButton()],
+    for (const [testId, name, button] of [
+      ['footer-start-matching-wrap', 'Start Matching', startMatching()],
+      ['footer-import-wrap', 'Import', importButton()],
     ] as const) {
       const wrap = wrapper.get(`[data-testid="${testId}"]`)
       expect(wrap.attributes('tabindex')).toBe('0')
-      expect(wrap.get('.visually-hidden').text()).toBe(WAIT)
-      expect(button?.attributes('aria-describedby')).toBe(
-        wrap.get('.visually-hidden').attributes('id'),
-      )
+      expect(wrap.attributes('aria-label')).toBe(`${name}, unavailable: ${WAIT}`)
+      expect(button?.attributes('aria-describedby')).toBeUndefined()
     }
   })
 

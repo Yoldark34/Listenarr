@@ -283,3 +283,9 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* The cell that holds what a page lays across the row: no box of its own, what it holds lays out as
+   the row's own children */
+.data-grid-row > .data-grid-row-footer {
+  display: contents;
+}

@@ -39,7 +39,7 @@ describe('the message that the jobs could not be synced', () => {
     expect(alert.text()).toContain('What you see may be out of date.')
     expect(alert.text()).toContain('Reload the page (F5) if this continues.')
     expect(banner.get('button').text()).toBe('Sync now')
-    expect(banner.get('button').attributes('disabled')).toBeUndefined()
+    expect(banner.get('button').attributes('aria-disabled')).toBe('false')
   })
 
   it('asks for a new series of tries when Sync now is pressed', async () => {
@@ -50,14 +50,42 @@ describe('the message that the jobs could not be synced', () => {
     expect(banner.emitted('syncNow')).toHaveLength(1)
   })
 
-  it('disables Sync now while a series runs, and says which try it is on', () => {
+  // The button stays a tab stop: a disabled one would drop the focus the user pressed it with
+  it('marks Sync now unavailable while a series runs, keeps its focus, and says which try it is on', async () => {
     const banner = show({
       outOfSync: true,
       trying: { attempt: 2, of: 5, nextTryAt: 3_000 },
     })
 
-    expect(banner.get('button').attributes('disabled')).toBeDefined()
+    const button = banner.get('button')
+    expect(button.attributes('aria-disabled')).toBe('true')
+    expect(button.attributes('disabled')).toBeUndefined()
     expect(banner.get('[data-testid="sync-progress"]').text()).toBe('Trying again (2 of 5)…')
+    await button.trigger('click')
+    expect(banner.emitted('syncNow')).toBeUndefined()
+  })
+
+  // A live region re-reads its whole text when it changes: the message does not change from try to try,
+  // the count of tries is in a region of its own
+  it('keeps the text of the alert the same from try to try, and says the tries in a status', async () => {
+    const banner = show({ outOfSync: true, trying: { attempt: 1, of: 5, nextTryAt: 3_000 } })
+    const alertText = banner.get('[role="alert"]').text()
+
+    await banner.setProps({
+      status: { outOfSync: true, trying: { attempt: 2, of: 5, nextTryAt: 5_000 } } as never,
+    })
+
+    expect(banner.get('[role="alert"]').text()).toBe(alertText)
+    expect(alertText).not.toContain('Trying again')
+    const status = banner.get('[role="status"]')
+    expect(status.text()).toBe('Trying again (2 of 5)…')
+    expect(status.element.closest('[role="alert"]')).toBeNull()
+  })
+
+  it('has its status region in the page before a try starts, so the first one is announced', () => {
+    const banner = show(gaveUp)
+
+    expect(banner.get('[role="status"]').text()).toBe('')
   })
 
   it('counts down to the next try with a bar that fills over the time left', () => {

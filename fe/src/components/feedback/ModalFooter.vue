@@ -19,18 +19,18 @@
   <div data-modal-footer="true" class="modal-footer">
     <div class="modal-footer-left">
       <slot name="left">
-        <button
-          v-if="showCancel"
-          type="button"
-          class="cancel-button btn"
-          :disabled="disabled"
-          :title="disabled ? disabledReason : undefined"
-          :aria-describedby="waitingReason ? reasonId : undefined"
-          @click="$emit('cancel')"
-        >
-          <PhX />
-          {{ cancelLabel }}
-        </button>
+        <!-- A disabled button takes no focus: its wrapper says why, to the keyboard too -->
+        <DisabledReason v-if="showCancel" :reason="waitingReason" :action-name="cancelLabel">
+          <button
+            type="button"
+            class="cancel-button btn"
+            :disabled="disabled"
+            @click="$emit('cancel')"
+          >
+            <PhX />
+            {{ cancelLabel }}
+          </button>
+        </DisabledReason>
       </slot>
     </div>
 
@@ -48,28 +48,28 @@
           {{ testing ? testLabelLoading : testLabel }}
         </button>
 
-        <button
-          v-if="showSave"
-          type="button"
-          class="btn"
-          :class="saveDanger ? 'btn-danger' : 'btn-primary'"
-          @click="$emit('save')"
-          :disabled="saving || disabled"
-          :title="disabled ? disabledReason : undefined"
-          :aria-describedby="waitingReason ? reasonId : undefined"
-        >
-          <PhSpinner v-if="saving" class="ph-spin" />
-          <component :is="saveIcon" v-else />
-          {{ saving ? saveLabelLoading : saveLabel }}
-        </button>
+        <DisabledReason v-if="showSave" :reason="waitingReason" :action-name="saveLabel">
+          <button
+            type="button"
+            class="btn"
+            :class="saveDanger ? 'btn-danger' : 'btn-primary'"
+            data-modal-save
+            @click="$emit('save')"
+            :disabled="saving || disabled"
+          >
+            <PhSpinner v-if="saving" class="ph-spin" />
+            <component :is="saveIcon" v-else />
+            {{ saving ? saveLabelLoading : saveLabel }}
+          </button>
+        </DisabledReason>
       </slot>
     </div>
-    <span v-if="waitingReason" :id="reasonId" class="visually-hidden">{{ waitingReason }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, useId, type Component, type PropType } from 'vue'
+import { computed, type Component, type PropType } from 'vue'
+import DisabledReason from '@/components/ui/DisabledReason.vue'
 import { PhX, PhSpinner, PhGear, PhCheck } from '@phosphor-icons/vue'
 
 const props = defineProps({
@@ -78,7 +78,7 @@ const props = defineProps({
   showSave: { type: Boolean, default: false },
   testing: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
-  // Both buttons wait for something (the reason is their title: a disabled button says why)
+  // Both buttons wait for something (the reason is said by their wrappers: a disabled button says why)
   disabled: { type: Boolean, default: false },
   disabledReason: { type: String, default: undefined },
   // The save destroys or stops something: red instead of the primary colour
@@ -92,8 +92,7 @@ const props = defineProps({
   saveLabelLoading: { type: String, default: 'Saving...' },
 })
 
-// What the waiting buttons are described by, for screen readers (a disabled button takes no focus)
-const reasonId = `modal-footer-reason-${useId()}`
+// Why the buttons wait, only while they do (a reason kept while nothing waits is not said)
 const waitingReason = computed(() => (props.disabled ? props.disabledReason : undefined))
 </script>
 
@@ -122,6 +121,15 @@ const waitingReason = computed(() => (props.disabled ? props.disabledReason : un
 }
 
 @media (max-width: 480px) {
+  /* The wrapper of a button takes the width the button took */
+  .modal-footer :deep(.disabled-reason) {
+    display: flex;
+    flex: 1;
+  }
+  .modal-footer :deep(.disabled-reason .btn) {
+    flex: 1;
+  }
+
   .modal-footer {
     flex-direction: column;
     align-items: stretch;

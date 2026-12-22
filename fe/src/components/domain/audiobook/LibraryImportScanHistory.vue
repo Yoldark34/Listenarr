@@ -50,7 +50,7 @@
           <div class="scan-history-text">
             <!-- A scan with something to show leads to its folder, like its job's action;
                  otherwise the line says why it does not -->
-            <p :title="jobOf(historyScanTask)?.action?.disabledReason">
+            <p>
               <button
                 v-if="jobOf(historyScanTask)?.action?.to"
                 type="button"
@@ -62,10 +62,14 @@
                 <strong>{{ folderName(historyScanTask) }}</strong>
                 <span class="scan-history-result">{{ resultOf(historyScanTask) }}</span>
               </button>
-              <template v-else>
+              <DisabledReason
+                v-else
+                :reason="jobOf(historyScanTask)?.action?.disabledReason"
+                :action-name="folderName(historyScanTask)"
+              >
                 <strong>{{ folderName(historyScanTask) }}</strong>
                 <span class="scan-history-result">{{ resultOf(historyScanTask) }}</span>
-              </template>
+              </DisabledReason>
               <span class="scan-history-time">{{ timeOf(historyScanTask) }}</span>
               <JobOriginTag
                 v-if="originOf(historyScanTask)"
@@ -101,6 +105,7 @@ import { useRouter } from 'vue-router'
 import { PhCaretDown, PhCaretUp } from '@phosphor-icons/vue'
 import { SCAN_HISTORY_SHOWN, type LibraryImportScanTask } from '@/stores/libraryImport'
 import { libraryImportScanJobEntryId, type JobEntry } from '@/stores/jobs'
+import DisabledReason from '@/components/ui/DisabledReason.vue'
 import JobPhaseTag from '@/components/ui/JobPhaseTag.vue'
 import JobOriginTag from '@/components/ui/JobOriginTag.vue'
 import {

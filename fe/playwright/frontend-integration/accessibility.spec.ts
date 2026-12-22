@@ -89,7 +89,7 @@ test.describe('accessibility of the scan pages (API-stubbed)', () => {
     const row = table.getByRole('row').filter({ hasText: 'Scanning Incoming' })
     await expect(row.getByRole('cell').first()).toBeAttached()
     await expect(row.getByTestId('job-state')).toHaveText('Running')
-    // A bar with nothing to measure is not read
+    // A bar is a picture, never read
     await expect(row.getByTestId('job-bar')).toHaveAttribute('aria-hidden', 'true')
     await expect(row.getByRole('progressbar')).toHaveCount(0)
   })
@@ -119,7 +119,9 @@ test.describe('accessibility of the scan pages (API-stubbed)', () => {
       if (await page.locator('.job-action-wrap:focus').count()) break
     }
 
-    await expect(page.locator('.job-action-wrap:focus')).toHaveAccessibleName(reason!)
+    await expect(page.locator('.job-action-wrap:focus')).toHaveAccessibleName(
+      `See job results, unavailable: ${reason}`,
+    )
   })
 
   test('the cog is a disclosure: Escape closes it and gives the focus back to its button', async ({

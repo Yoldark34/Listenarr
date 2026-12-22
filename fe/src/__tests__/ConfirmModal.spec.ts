@@ -62,7 +62,7 @@ describe('ConfirmModal', () => {
     wrapper.unmount()
   })
 
-  it('disables both its buttons, with the reason as their title, while the caller says to wait', () => {
+  it('disables both its buttons, each behind a tab stop that says why, while the caller says to wait', () => {
     const wrapper = mount(ConfirmModal, {
       props: { visible: true, disabled: true, disabledReason: 'Showing what the scan found' },
     })
@@ -71,7 +71,8 @@ describe('ConfirmModal', () => {
     expect(buttons).toHaveLength(2)
     for (const button of buttons) {
       expect(button.disabled).toBe(true)
-      expect(button.title).toBe('Showing what the scan found')
+      expect(button.parentElement!.title).toBe('Showing what the scan found')
+      expect(button.parentElement!.tabIndex).toBe(0)
     }
     wrapper.unmount()
   })

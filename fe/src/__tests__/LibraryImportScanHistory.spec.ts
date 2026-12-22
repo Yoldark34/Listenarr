@@ -354,18 +354,21 @@ describe('LibraryImportScanHistory', () => {
       const [staleLine, lostLine, failedLine, canceledLine] = lines(wrapper)
       for (const line of [staleLine, lostLine, failedLine, canceledLine])
         expect(link(line!).exists()).toBe(false)
-      expect(staleLine!.find('.scan-history-text p').attributes('title')).toContain(
-        'replaced by a more recent scan',
-      )
-      expect(lostLine!.find('.scan-history-text p').attributes('title')).toContain(
-        'no longer has the results',
-      )
-      expect(failedLine!.find('.scan-history-text p').attributes('title')).toBe(
-        'This scan has no results: it failed',
-      )
-      expect(canceledLine!.find('.scan-history-text p').attributes('title')).toBe(
+      const reasonOf = (line: typeof staleLine) => line!.get('.scan-history-text .disabled-reason')
+      expect(reasonOf(staleLine).attributes('title')).toContain('replaced by a more recent scan')
+      expect(reasonOf(lostLine).attributes('title')).toContain('no longer has the results')
+      expect(reasonOf(failedLine).attributes('title')).toBe('This scan has no results: it failed')
+      expect(reasonOf(canceledLine).attributes('title')).toBe(
         'This scan has no results: it was canceled',
       )
+      // The keyboard reaches the reason, and a screen reader reads it once, after the folder's name
+      for (const line of [staleLine, lostLine, failedLine, canceledLine]) {
+        const reason = reasonOf(line)
+        expect(reason.attributes('tabindex')).toBe('0')
+        expect(reason.attributes('aria-label')).toBe(
+          `${reason.get('strong').text()}, unavailable: ${reason.attributes('title')}`,
+        )
+      }
     })
 
     it('shows the phase of its job instead of an icon', async () => {

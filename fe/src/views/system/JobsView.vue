@@ -43,6 +43,9 @@
 
     <!-- One frame of one height: the scrolling table, and under it a footer that is always in view -->
     <div class="jobs-frame" data-testid="jobs-frame">
+      <!-- One region for the page, saying what the rows' lines say: a region in each row would be a
+           hundred of them in the page -->
+      <JobChangeAnnouncer :text="announcement" />
       <DataGrid
         v-if="jobSections.length > 0"
         :columns="columns"
@@ -71,7 +74,6 @@
                takes no focus -->
           <DisabledReason
             v-if="jobEntry.action"
-            v-slot="{ describedby }"
             class="job-action-wrap"
             :reason="jobEntry.action.disabledReason"
             :title="jobEntry.action.label"
@@ -81,7 +83,6 @@
               class="job-action-btn"
               data-testid="job-action"
               :aria-label="jobEntry.action.label"
-              :aria-describedby="describedby"
               :disabled="!jobEntry.action.to"
               @click="jobEntry.action.to && router.push(jobEntry.action.to)"
             >
@@ -121,7 +122,6 @@
         <template #cell-actions="{ row: jobEntry }">
           <DisabledReason
             v-if="jobEntry.cancelable"
-            v-slot="{ describedby }"
             class="job-dismiss-wrap"
             :reason="jobEntry.cancelBlockedReason"
             title="Cancel"
@@ -129,7 +129,6 @@
             <button
               class="btn-icon btn-danger-icon"
               :aria-label="`Cancel ${jobEntry.title}`"
-              :aria-describedby="describedby"
               :disabled="!!jobEntry.cancelBlockedReason"
               data-testid="job-cancel"
               @click="requestCancel(jobEntry)"
@@ -139,7 +138,6 @@
           </DisabledReason>
           <DisabledReason
             v-else-if="jobEntry.stale"
-            v-slot="{ describedby }"
             class="job-dismiss-wrap"
             :reason="jobEntry.clearBlockedReason"
             title="Dismiss"
@@ -147,7 +145,6 @@
             <button
               class="btn-icon btn-danger-icon"
               :aria-label="`Dismiss ${jobEntry.title}`"
-              :aria-describedby="describedby"
               :disabled="!!jobEntry.clearBlockedReason"
               data-testid="job-dismiss"
               @click="jobsStore.dismiss(jobEntry.id)"
@@ -163,7 +160,6 @@
           <div v-if="lineOf(jobEntry.id)" class="jobs-row-reveal">
             <JobChangeLine :text="lineOf(jobEntry.id)!" />
           </div>
-          <JobChangeAnnouncer :text="lineOf(jobEntry.id)" />
         </template>
       </DataGrid>
 
@@ -324,6 +320,13 @@ const { lineOf } = useJobChangeReveal(() => jobsStore.jobs, isTabVisible, {
   slots: true,
   isSynced: () => jobsStore.synced,
 })
+// What the rows' lines say, for the screen readers' region
+const announcement = computed(() =>
+  jobsStore.jobs
+    .map((jobEntry) => lineOf(jobEntry.id))
+    .filter((line): line is string => !!line)
+    .join('. '),
+)
 // The reveal's timings, for the row's CSS: the shared ones
 const revealTimings = computed(() => ({
   '--results-reveal-hold': `${resultsReveal.holdMs}ms`,

@@ -96,14 +96,8 @@ describe('JobsView bars, legend and source', () => {
     const w = await mountView()
 
     const bars = rows(w).map((row) => row.get('[data-testid="job-bar"]'))
-    // The running bar has nothing to measure: it is not read, its row says the state in words
-    expect(bars.map((bar) => bar.attributes('aria-label'))).toEqual([
-      undefined,
-      'Scan of Audiobooks A: done',
-      'Scan of Audiobooks A: failed',
-      'Scan of Audiobooks A: canceled',
-      'Scan of Audiobooks A: stale',
-    ])
+    // A bar is a picture: no bar is read, the row says the state in words
+    expect(bars.map((bar) => bar.attributes('aria-hidden'))).toEqual(Array(5).fill('true'))
     expect(bars.map((bar) => bar.get('.status-bar').attributes('data-tone'))).toEqual([
       'progress',
       'success',

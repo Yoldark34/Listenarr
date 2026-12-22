@@ -89,14 +89,13 @@
       <!-- A disabled button shows no tooltip of its own and takes no focus: its wrapper says why -->
       <DisabledReason
         v-if="store.hasUnprocessedItems && !store.isProcessing && !unfinishedScan"
-        v-slot="{ describedby }"
         data-testid="footer-start-matching-wrap"
+        action-name="Start Matching"
         :reason="resultsUpdatingReason"
       >
         <button
           class="btn btn-secondary btn-sm"
           :disabled="isImporting || resultsUpdating"
-          :aria-describedby="describedby"
           @click="store.startProcessing()"
         >
           <PhPlay :size="14" />
@@ -127,8 +126,8 @@
       <!-- A disabled button shows no tooltip of its own (Firefox) and takes no focus: its wrapper
            says why -->
       <DisabledReason
-        v-slot="{ describedby }"
         data-testid="footer-import-wrap"
+        action-name="Import"
         :reason="importDisabledReason"
       >
         <button
@@ -144,7 +143,6 @@
             destinationMissing ||
             qualityProfileMissing
           "
-          :aria-describedby="describedby"
           @click="handleImport"
         >
           <PhSpinner v-if="isImporting" class="ph-spin" :size="14" />

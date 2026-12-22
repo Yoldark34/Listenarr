@@ -15,19 +15,11 @@
   You should have received a copy of the GNU Affero General Public License
   along with this program. If not, see <https://www.gnu.org/licenses/>.
 -->
-<!-- A job's state bar (Jobs page rows, cog items): the Repair bar. A bar with nothing to measure (a
-     scan that waits or runs has no percentage) is not read: the row says the state in words. A finished
-     one is a picture named by its state, never a progress bar with no progress.
+<!-- A job's state bar (Jobs page rows, cog items): the Repair bar. It is a picture, never read: the row
+     says the state in words (its phase tag, its line), and a bar has no progress to measure.
      StatusBar is absolutely positioned, so this wrapper gives it its room. -->
 <template>
-  <div
-    class="job-bar"
-    :role="isMeasured ? 'img' : undefined"
-    :aria-label="isMeasured ? `${job.title}: ${look.state}` : undefined"
-    :aria-hidden="isMeasured ? undefined : 'true'"
-    data-testid="job-bar"
-    :data-state="look.state"
-  >
+  <div class="job-bar" aria-hidden="true" data-testid="job-bar" :data-state="look.state">
     <StatusBar :tone="look.tone" :is-breathing="look.isBreathing" :percent="look.percent" />
   </div>
 </template>
@@ -41,8 +33,6 @@ import { jobBarLook } from '@/utils/jobBar'
 const props = defineProps<{ job: JobEntry }>()
 
 const look = computed(() => jobBarLook(props.job))
-// A solid bar with a percentage (the job ended); the others have none to give
-const isMeasured = computed(() => look.value.percent !== undefined)
 </script>
 
 <style scoped>

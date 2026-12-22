@@ -242,12 +242,10 @@ describe('JobsView', () => {
     const wrap = rows(w)[0]!.get('.job-dismiss-wrap')
     const cancelButton = wrap.get('[data-testid="job-cancel"]')
 
-    // A tab stop named by the reason, and the button described by the same hidden text
+    // A tab stop named by the action and the reason, said once
     expect(wrap.attributes('tabindex')).toBe('0')
-    expect(wrap.get('.visually-hidden').text()).toBe(reason)
-    expect(cancelButton.attributes('aria-describedby')).toBe(
-      wrap.get('.visually-hidden').attributes('id'),
-    )
+    expect(wrap.attributes('aria-label')).toBe(`Cancel, unavailable: ${reason}`)
+    expect(cancelButton.attributes('aria-describedby')).toBeUndefined()
     expect(cancelButton.attributes('aria-label')).toBe(`Cancel ${job().title}`)
 
     // Nothing blocks it: a plain button, no extra tab stop
@@ -255,7 +253,7 @@ describe('JobsView', () => {
     await w.vm.$nextTick()
     const free = rows(w)[0]!.get('.job-dismiss-wrap')
     expect(free.attributes('tabindex')).toBeUndefined()
-    expect(free.find('.visually-hidden').exists()).toBe(false)
+    expect(free.attributes('aria-label')).toBeUndefined()
   })
 
   it('says why a stale job cannot be dismissed or its results opened, the same way', async () => {
@@ -274,13 +272,11 @@ describe('JobsView', () => {
 
     const action = rows(w)[0]!.get('.job-action-wrap')
     expect(action.attributes('tabindex')).toBe('0')
-    expect(action.get('.visually-hidden').text()).toBe(reason)
-    expect(action.get('button').attributes('aria-describedby')).toBe(
-      action.get('.visually-hidden').attributes('id'),
-    )
+    expect(action.attributes('aria-label')).toBe(`See job results, unavailable: ${reason}`)
+    expect(action.get('button').attributes('aria-describedby')).toBeUndefined()
     const dismiss = rows(w)[0]!.get('.job-dismiss-wrap')
-    expect(dismiss.get('.visually-hidden').text()).toBe(
-      'Dismiss waits for the scan to finish being replaced',
+    expect(dismiss.attributes('aria-label')).toBe(
+      'Dismiss, unavailable: Dismiss waits for the scan to finish being replaced',
     )
   })
 

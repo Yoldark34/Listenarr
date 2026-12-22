@@ -133,7 +133,7 @@
 }
 
 /* Across the bottom of the line, over the row's own bottom border */
-.jobs-view .jobs-row > .jobs-row-bar {
+.jobs-view .jobs-row > .data-grid-row-footer > .jobs-row-bar {
   position: absolute;
   left: 0;
   right: 0;
@@ -221,12 +221,12 @@
 }
 
 /* Greyed while its line is read, then out of the grey as the line fades */
-.jobs-view .jobs-row--revealing > :not(.jobs-row-reveal, .jobs-row-bar) {
+.jobs-view .jobs-row--revealing > :not(.data-grid-row-footer) {
   pointer-events: none;
   animation: jobs-row-unveil var(--results-reveal-fade) ease-out var(--results-reveal-hold) both;
 }
 
-.jobs-view .jobs-row > .jobs-row-reveal {
+.jobs-view .jobs-row > .data-grid-row-footer > .jobs-row-reveal {
   position: absolute;
   inset: 0;
   z-index: 1;
@@ -257,7 +257,7 @@
     animation: none;
   }
 
-  .jobs-view .jobs-row--revealing > :not(.jobs-row-reveal, .jobs-row-bar) {
+  .jobs-view .jobs-row--revealing > :not(.data-grid-row-footer) {
     animation: none;
   }
 }

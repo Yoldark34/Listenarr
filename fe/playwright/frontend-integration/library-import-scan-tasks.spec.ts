@@ -74,7 +74,11 @@ test.describe('Library Import scan tasks (API-stubbed)', () => {
     for (const name of ['Show its results', 'Close']) {
       const button = modal.getByRole('button', { name, exact: true })
       await expect(button).toBeDisabled()
-      await expect(button).toHaveAttribute('title', "The scan's results are shown in a moment")
+      // A disabled button takes no focus: the tab stop around it says why
+      await expect(button.locator('xpath=..')).toHaveAttribute(
+        'title',
+        "The scan's results are shown in a moment",
+      )
     }
 
     await page.clock.runFor(500)

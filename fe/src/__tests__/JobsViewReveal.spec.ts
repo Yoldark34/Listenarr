@@ -134,7 +134,8 @@ describe('JobsView reveal of a job changing state', () => {
   it('says what happened from a region that was there all along, the visible line being only a picture', async () => {
     jobsStore.jobs = [job()]
     const w = await mountView()
-    const region = () => row(w).get('[data-testid="job-change-announcer"]')
+    // One region for the page, not one in each row
+    const region = () => w.get('[data-testid="job-change-announcer"]')
     const regionElement = region().element
     expect(region().attributes('role')).toBe('status')
     expect(region().text()).toBe('')
@@ -148,6 +149,22 @@ describe('JobsView reveal of a job changing state', () => {
     await vi.advanceTimersByTimeAsync(resultsReveal.holdMs + resultsReveal.fadeMs)
     expect(region().element).toBe(regionElement)
     expect(region().text()).toBe('')
+  })
+
+  it('has one region for the whole page, saying the changes of every row', async () => {
+    jobsStore.jobs = [job(), job({ id: 'other', title: 'Another scan' })]
+    const w = await mountView()
+
+    jobsStore.jobs = [
+      { ...jobsStore.jobs[0]!, ...FINISHED },
+      { ...jobsStore.jobs[1]!, title: 'Another scan canceled', status: 'canceled', ...ended },
+    ]
+    await w.vm.$nextTick()
+
+    expect(w.findAll('[data-testid="job-change-announcer"]')).toHaveLength(1)
+    expect(w.get('[data-testid="job-change-announcer"]').text()).toBe(
+      'Scan of Audiobooks A finished: 3 unmatched books. Another scan canceled',
+    )
   })
 
   it.each([

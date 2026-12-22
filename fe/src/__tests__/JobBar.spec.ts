@@ -39,15 +39,15 @@ function job(overrides: Partial<JobEntry> = {}): JobEntry {
 const ended = { active: false, cancelable: false }
 
 // What each state of a job draws: the tone, whether it breathes, how far it is filled (none: a
-// solid bar) and the state its accessible name gives
-const CASES: Array<[string, Partial<JobEntry>, string, boolean, number | null, string]> = [
-  ['queued', { status: 'queued' }, 'waiting', true, null, 'waiting'],
-  ['waiting for the user', { status: 'waiting' }, 'waiting', true, null, 'waiting'],
-  ['a running scan', {}, 'progress', true, null, 'running'],
-  ['done', { status: 'done', ...ended }, 'success', false, 100, 'done'],
-  ['failed', { status: 'failed', ...ended }, 'error', false, 100, 'failed'],
-  ['canceled', { status: 'canceled', ...ended }, 'warning', false, 100, 'canceled'],
-  ['stale', { status: 'done', stale: true, ...ended }, 'idle', false, 100, 'stale'],
+// solid bar)
+const CASES: Array<[string, Partial<JobEntry>, string, boolean, number | null]> = [
+  ['queued', { status: 'queued' }, 'waiting', true, null],
+  ['waiting for the user', { status: 'waiting' }, 'waiting', true, null],
+  ['a running scan', {}, 'progress', true, null],
+  ['done', { status: 'done', ...ended }, 'success', false, 100],
+  ['failed', { status: 'failed', ...ended }, 'error', false, 100],
+  ['canceled', { status: 'canceled', ...ended }, 'warning', false, 100],
+  ['stale', { status: 'done', stale: true, ...ended }, 'idle', false, 100],
 ]
 
 describe('JobBar', () => {
@@ -66,29 +66,15 @@ describe('JobBar', () => {
     )
   })
 
-  // A bar with nothing to measure is not read (the state is said in words beside it); a finished one
-  // is a picture named by its state
-  it.each(CASES.filter(([, , , , fill]) => fill === null))(
-    'hides the bar of %s from assistive technology',
-    (_name, overrides) => {
-      const bar = mount(JobBar, { props: { job: job(overrides) } }).get('[data-testid="job-bar"]')
+  // A bar is a picture: the state is said in words beside it (the row, the phase tag), so a bar is never
+  // read, measured or not
+  it.each(CASES)('hides the bar of %s from assistive technology', (_name, overrides) => {
+    const bar = mount(JobBar, { props: { job: job(overrides) } }).get('[data-testid="job-bar"]')
 
-      expect(bar.attributes('aria-hidden')).toBe('true')
-      expect(bar.attributes('role')).toBeUndefined()
-      expect(bar.attributes('aria-label')).toBeUndefined()
-    },
-  )
-
-  it.each(CASES.filter(([, , , , fill]) => fill !== null))(
-    'names the bar of %s as a picture of its state',
-    (_name, overrides, _tone, _breathing, _fill, state) => {
-      const bar = mount(JobBar, { props: { job: job(overrides) } }).get('[data-testid="job-bar"]')
-
-      expect(bar.attributes('role')).toBe('img')
-      expect(bar.attributes('aria-hidden')).toBeUndefined()
-      expect(bar.attributes('aria-label')).toBe(`Scan of Audiobooks A: ${state}`)
-    },
-  )
+    expect(bar.attributes('aria-hidden')).toBe('true')
+    expect(bar.attributes('role')).toBeUndefined()
+    expect(bar.attributes('aria-label')).toBeUndefined()
+  })
 
   it('gives a scan no value to assistive technology (it has none to give)', () => {
     const scan = mount(JobBar, { props: { job: job() } })

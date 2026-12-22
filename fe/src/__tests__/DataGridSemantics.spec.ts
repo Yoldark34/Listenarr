@@ -67,6 +67,43 @@ describe('DataGrid as a table for assistive technology', () => {
     }
   })
 
+  // Whatever a page lays across a row (the Jobs bar) is a cell of its own: only cells sit under a row
+  it('puts what a page lays across the row in one cell spanning the columns', () => {
+    const wrapper = mount(DataGrid<Row>, {
+      props: {
+        columns: COLUMNS,
+        rowKey: (row: Row) => row.id,
+        classPrefix: 'test',
+        rows: ROWS.slice(0, 2),
+        label: 'Jobs',
+      },
+      slots: { 'row-footer': '<div class="bar">bar</div>' },
+    })
+
+    for (const row of wrapper.findAll('.data-grid-row')) {
+      const footer = row.get('.bar').element.closest('[role="cell"]')!
+      expect(footer.getAttribute('aria-colspan')).toBe('2')
+      expect(footer.parentElement).toBe(row.element)
+    }
+  })
+
+  it('has only cells and column headers directly under its rows', () => {
+    const wrapper = mount(DataGrid<Row>, {
+      props: {
+        columns: COLUMNS,
+        rowKey: (row: Row) => row.id,
+        classPrefix: 'test',
+        rows: ROWS.slice(0, 2),
+        label: 'Jobs',
+      },
+      slots: { 'row-footer': '<div class="bar">bar</div>' },
+    })
+
+    for (const row of wrapper.findAll('[role="row"]'))
+      for (const child of Array.from(row.element.children))
+        expect(['cell', 'columnheader']).toContain(child.getAttribute('role'))
+  })
+
   it('has a section heading as a row of one cell across the table', () => {
     const wrapper = mountGrid({
       sections: [{ id: 'a', label: 'In progress', rows: ROWS.slice(0, 2) }],

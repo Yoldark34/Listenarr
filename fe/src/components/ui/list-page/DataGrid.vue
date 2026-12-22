@@ -108,8 +108,16 @@
                 <span v-else class="muted">-</span>
               </slot>
             </div>
-            <!-- Whatever a page lays across the whole row (Jobs: the state bar) -->
-            <slot name="row-footer" :row="gridEntry.row" />
+            <!-- Whatever a page lays across the whole row (Jobs: the state bar): a cell of its own, for
+                 only cells sit under a row. It adds no box: what it holds lays out as the row's own -->
+            <div
+              v-if="$slots['row-footer']"
+              role="cell"
+              class="data-grid-row-footer"
+              :aria-colspan="columns.length"
+            >
+              <slot name="row-footer" :row="gridEntry.row" />
+            </div>
           </div>
         </template>
         <!-- eslint-enable vue/no-useless-template-attributes -->

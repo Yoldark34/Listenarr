@@ -56,8 +56,9 @@ describe('ModalFooter', () => {
     expect(wrapper.findComponent(PhCheck).exists()).toBe(true)
   })
 
-  // Buttons that wait for something (a reveal that ends in a second): disabled, with the reason as their title
-  it('disables both buttons, with the reason as their title, when told to wait', () => {
+  // Buttons that wait for something (a reveal that ends in a second): disabled, and their wrapper, which
+  // the keyboard reaches, says why: a disabled button takes no focus, so a reason on it alone is lost
+  it('disables both buttons when told to wait, each wrapped by a tab stop that says why', () => {
     const wrapper = mount(ModalFooter, {
       props: { showCancel: true, showSave: true, disabled: true, disabledReason: 'Wait a moment' },
     })
@@ -66,11 +67,17 @@ describe('ModalFooter', () => {
     expect(buttons).toHaveLength(2)
     for (const button of buttons) {
       expect(button.attributes('disabled')).toBeDefined()
-      expect(button.attributes('title')).toBe('Wait a moment')
+      expect(button.attributes('title')).toBeUndefined()
+      expect(button.attributes('aria-describedby')).toBeUndefined()
+      const group = button.element.parentElement!
+      expect(group.getAttribute('tabindex')).toBe('0')
+      expect(group.getAttribute('title')).toBe('Wait a moment')
+      expect(group.getAttribute('aria-label')).toBe(`${button.text()}, unavailable: Wait a moment`)
     }
+    expect(wrapper.find('.visually-hidden').exists()).toBe(false)
   })
 
-  it('leaves its buttons enabled, with no title, unless told to wait', () => {
+  it('leaves its buttons enabled, with no tab stop in front of them, unless told to wait', () => {
     const wrapper = mount(ModalFooter, {
       props: { showCancel: true, showSave: true, disabledReason: 'Wait a moment' },
     })
@@ -78,28 +85,13 @@ describe('ModalFooter', () => {
     for (const button of wrapper.findAll('button')) {
       expect(button.attributes('disabled')).toBeUndefined()
       expect(button.attributes('title')).toBeUndefined()
+      expect(button.element.parentElement!.getAttribute('tabindex')).toBeNull()
     }
   })
 
-  it('describes its waiting buttons by the reason, for screen readers, and only while they wait', () => {
-    const waiting = mount(ModalFooter, {
-      props: { showCancel: true, showSave: true, disabled: true, disabledReason: 'In a moment' },
-    })
+  it('gives its save button a mark the page can find it by', () => {
+    const wrapper = mount(ModalFooter, { props: { showSave: true } })
 
-    const buttons = waiting.findAll('button')
-    expect(buttons).toHaveLength(2)
-    for (const button of buttons) {
-      const hidden = waiting.get(`#${button.attributes('aria-describedby')}`)
-      expect(hidden.text()).toBe('In a moment')
-      expect(hidden.classes()).toContain('visually-hidden')
-    }
-
-    // A reason kept while nothing waits is not said
-    const free = mount(ModalFooter, {
-      props: { showCancel: true, showSave: true, disabledReason: 'In a moment' },
-    })
-    expect(free.find('.visually-hidden').exists()).toBe(false)
-    for (const button of free.findAll('button'))
-      expect(button.attributes('aria-describedby')).toBeUndefined()
+    expect(wrapper.get('button').attributes('data-modal-save')).toBeDefined()
   })
 })

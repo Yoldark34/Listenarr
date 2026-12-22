@@ -51,7 +51,7 @@
       <p v-else class="scan-running-text">
         One scan runs at a time. Follow this one, or cancel it from its folder to start another.
       </p>
-      <dl class="scan-running-details results-reveal-target">
+      <dl ref="details" class="scan-running-details results-reveal-target">
         <dt>Folder</dt>
         <dd>{{ folderName }}</dd>
         <dt>Path</dt>
@@ -121,6 +121,32 @@ watch(ended, (isOver) => {
   revealLine.value = scanEndReveal(props.scanTask, props.folderName)
   if (revealLine.value) startReveal()
 })
+
+// The buttons disable for the reveal, and a browser drops the focus of a button that disables: once they
+// work again, the focus goes back to the confirm button, if the modal held it when the reveal began and
+// it is no longer in the modal
+const details = ref<HTMLElement | null>(null)
+let heldFocus = false
+const dialogOf = () => details.value?.closest('[role="dialog"]') ?? null
+// When the reveal begins, before the page updates: the focus is still where the user had it
+watch(
+  isRevealing,
+  (revealing) => {
+    if (revealing) heldFocus = !!dialogOf()?.contains(document.activeElement)
+  },
+  { flush: 'sync' },
+)
+// When it ends, after the page updated: the buttons are enabled again, so one can take the focus
+watch(
+  isRevealing,
+  (revealing) => {
+    const dialog = dialogOf()
+    if (revealing || !heldFocus || !dialog || dialog.contains(document.activeElement)) return
+    heldFocus = false
+    dialog.querySelector<HTMLElement>('[data-modal-save]')?.focus()
+  },
+  { flush: 'post' },
+)
 
 function onConfirm() {
   if (!isRevealing.value) emit('follow')
