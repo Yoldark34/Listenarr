@@ -95,11 +95,11 @@ export function useLibraryImportColumns() {
     return sortDirection.value === 'asc' ? 'ascending' : 'descending'
   }
 
+  // Resizing is the pointer's, in a page: nothing to resize where there is no window or document
+  const hasPage = () => typeof window !== 'undefined' && typeof document !== 'undefined'
+
   function startResize(column: LibraryImportResizableColumnKey, event: PointerEvent) {
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia(`(max-width: ${MOBILE_TABLE_BREAKPOINT}px)`).matches
-    ) {
+    if (!hasPage() || window.matchMedia(`(max-width: ${MOBILE_TABLE_BREAKPOINT}px)`).matches) {
       return
     }
 
@@ -147,6 +147,7 @@ export function useLibraryImportColumns() {
 
     resizeState = null
     resizingColumn.value = null
+    if (typeof document === 'undefined') return
     document.body.style.removeProperty('cursor')
     document.body.style.removeProperty('user-select')
   }

@@ -25,6 +25,5 @@ export function createSignalRJobEventSource(
   return {
     onEvent: (listener) => service.onJobEvent(listener),
     onConnected: (listener) => service.onJobEventsConnected(listener),
-    onDisconnected: (listener) => service.onJobEventsDisconnected(listener),
   }
 }

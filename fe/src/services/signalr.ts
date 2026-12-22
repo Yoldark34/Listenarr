@@ -657,7 +657,6 @@ class SignalRService {
       this.settingsConnection.onclose = () => {
         if (import.meta.env.DEV) console.log('[SignalR] settings connection closed')
         this.isSettingsConnecting = false
-        this.jobEvents.disconnected()
         // Try to reconnect with exponential backoff
         this.settingsReconnectAttempts++
         const rawDelay = this.reconnectDelay * Math.pow(1.5, this.settingsReconnectAttempts - 1)
@@ -838,10 +837,9 @@ class SignalRService {
     }
   }
 
-  // The settings hub, where the job events come: connected (events may have been missed before) or lost,
+  // The settings hub, where the job events come: connected (events may have been missed before)
   // and every job event (every job type), named as the server sent it
   onJobEventsConnected = (callback: () => void) => this.jobEvents.onConnected(callback)
-  onJobEventsDisconnected = (callback: () => void) => this.jobEvents.onDisconnected(callback)
   onJobEvent = (callback: (eventName: string, event: unknown) => void) =>
     this.jobEvents.onEvent(callback)
 

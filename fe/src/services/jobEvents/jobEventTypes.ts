@@ -159,5 +159,4 @@ export interface JobEventSource {
   onEvent: (listener: (eventName: string, event: unknown) => void) => () => void
   // The connection came back (or came the first time): events may have been missed
   onConnected: (listener: () => void) => () => void
-  onDisconnected: (listener: () => void) => () => void
 }

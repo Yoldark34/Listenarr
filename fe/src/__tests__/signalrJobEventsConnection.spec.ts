@@ -44,10 +44,6 @@ class FakeSocket {
     this.readyState = FakeSocket.OPEN
     this.onopen?.()
   }
-  drop() {
-    this.readyState = 3
-    this.onclose?.()
-  }
 }
 
 describe('the connection of the job events', () => {
@@ -63,23 +59,18 @@ describe('the connection of the job events', () => {
     vi.useRealTimers()
   })
 
-  it('tells its listeners when the settings hub connects and when it is lost', async () => {
+  it('tells its listeners when the settings hub connects', async () => {
     const connected = vi.fn()
-    const lost = vi.fn()
     const stopConnected = signalRService.onJobEventsConnected(connected)
-    const stopLost = signalRService.onJobEventsDisconnected(lost)
 
     await signalRService.connectSettings()
     const socket = FakeSocket.instances.find((candidate) =>
       candidate.url.includes('/hubs/settings'),
     )!
     socket.open()
-    socket.drop()
 
     expect(connected).toHaveBeenCalledOnce()
-    expect(lost).toHaveBeenCalledOnce()
     stopConnected()
-    stopLost()
   })
 
   it('does not tell a listener that stopped listening', async () => {

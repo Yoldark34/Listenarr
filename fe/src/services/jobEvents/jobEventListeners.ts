@@ -19,12 +19,11 @@
 type JobEventCallback = (eventName: string, event: unknown) => void
 
 // The job event service's listeners on the settings hub: every job event as the server sent it (by its
-// event name), and that connection coming and going, which is what the service has to know to catch up
+// event name), and that connection coming, which is what the service has to know to catch up
 // (the downloads hub's connection is another one). The SignalR service forwards to it.
 export class JobEventListeners {
   private readonly events = new Set<JobEventCallback>()
   private readonly connectedListeners = new Set<() => void>()
-  private readonly disconnectedListeners = new Set<() => void>()
 
   dispatch(eventName: string, event: unknown) {
     this.events.forEach((callback) => callback(eventName, event))
@@ -34,20 +33,12 @@ export class JobEventListeners {
     this.connectedListeners.forEach((listener) => listener())
   }
 
-  disconnected() {
-    this.disconnectedListeners.forEach((listener) => listener())
-  }
-
   onEvent(callback: JobEventCallback): () => void {
     return this.subscribe(this.events, callback)
   }
 
   onConnected(callback: () => void): () => void {
     return this.subscribe(this.connectedListeners, callback)
-  }
-
-  onDisconnected(callback: () => void): () => void {
-    return this.subscribe(this.disconnectedListeners, callback)
   }
 
   private subscribe<T>(listeners: Set<T>, callback: T): () => void {

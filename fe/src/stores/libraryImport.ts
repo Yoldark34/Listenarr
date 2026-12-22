@@ -19,224 +19,36 @@ import { defineStore } from 'pinia'
 import { createScanTasks } from '@/stores/libraryImportScanTasks'
 import { useScanJobsStore } from '@/stores/scanJobs'
 import { ref, computed } from 'vue'
-import { apiService } from '@/services/api'
-import { getApiValidationError } from '@/services/apiErrors'
+import {
+  loadPersistedMatches,
+  persistMatches as saveMatches,
+  type PersistedEntry,
+} from '@/utils/libraryImportPersistence'
+import {
+  directAsinOutcome,
+  scanSnapshotChanged,
+  verifiedAutomaticMatch,
+} from '@/utils/libraryImportMatching'
+import { importItemToLibrary, MatchRecordNotFoundError } from '@/utils/libraryImportServer'
+import {
+  manualMatchAssessment,
+  restoreImportItem,
+  type ImportMatchAssessment,
+  type LibraryImportItem,
+} from '@/utils/libraryImportItems'
 import { logger } from '@/utils/logger'
 import { buildLibraryImportSearchParams } from '@/utils/libraryImportSearch'
-import {
-  isEmptyRecord,
-  recordOfResponse,
-  searchCandidates,
-  type SearchFields,
-} from '@/services/audiobookSearch'
-import {
-  catalogueDurationSeconds,
-  chooseCandidate,
-  type MatchAssessment,
-  type RankedCandidate,
-} from '@/utils/matching/confidence'
-import { libraryImportReference } from '@/utils/matching/references'
-import { assessBookCandidate, rankBookCandidates } from '@/utils/matching/bookMatching'
-import { prepareCandidates } from '@/services/matchingCandidates'
-import { normalizeSearchRegion, regionLabel } from '@/utils/languageMapping'
+import { searchCandidates, type SearchFields } from '@/services/audiobookSearch'
+import {} from '@/utils/matching/confidence'
+import { normalizeSearchRegion } from '@/utils/languageMapping'
 import { useConfigurationStore } from '@/stores/configuration'
-import { buildSeriesFields } from '@/utils/seriesUtils'
-import type { SeriesEntry } from '@/utils/seriesUtils'
-import type {
-  SearchResult,
-  AudibleBookMetadata,
-  UnmatchedFileItem,
-  UnmatchedFilesResponse,
-} from '@/types'
+import type { SearchResult, UnmatchedFileItem, UnmatchedFilesResponse } from '@/types'
 
 // The scans live in their own modules (stores/libraryImportScanTasks): their type and the history's
 // length, said here too for the pages that use the store
 export type { LibraryImportScanTask } from '@/utils/libraryImportScanTask'
+export type { ImportMatchAssessment, LibraryImportItem } from '@/utils/libraryImportItems'
 export { SCAN_HISTORY_SHOWN } from '@/utils/libraryImportScanTask'
-
-export interface ImportMatchAssessment extends MatchAssessment {
-  scanTitle?: string
-  scanAuthor?: string
-  scanNarrator?: string
-  scanNarrators?: string[]
-  scanAsin?: string
-}
-
-export interface LibraryImportItem {
-  id: string // = fullPath (unique key)
-  fullPath: string // path to audio file
-  sourceFiles: string[] // all source files represented by this row
-  folderPath: string // bookFolder (parent directory)
-  relativePath: string // relative to root folder
-  folderName: string // search term: last non-empty path segment
-  // Detected from file scan
-  detectedTitle?: string
-  detectedAuthor?: string
-  detectedAsin?: string
-  detectedSeries?: string
-  detectedNarrator?: string
-  detectedNarrators?: string[]
-  detectedDurationSeconds?: number
-  matchAssessment?: ImportMatchAssessment
-  matchSuggestions?: RankedCandidate[]
-  format: string
-  fileCount: number
-  // Match state
-  selectedMatch: SearchResult | null
-  hasSearched: boolean // true once auto-search was attempted
-  isSearching: boolean // currently in-flight
-  // Why the last import dropped the match (its Audible record could not be found)
-  matchError?: string
-  // Selection
-  selected: boolean
-}
-
-function extractFolderName(relativePath: string): string {
-  const parts = relativePath.replace(/\\/g, '/').split('/').filter(Boolean)
-  // Prefer the last meaningful segment (author/title structure)
-  return parts[parts.length - 1] ?? relativePath
-}
-
-// The Audible catalogue has no usable record for the match's ASIN in its region: the book must not
-// be imported without it, the user picks the match (and its region) again
-class MatchRecordNotFoundError extends Error {}
-
-function normalizeGenres(genres: unknown): string[] | undefined {
-  if (!Array.isArray(genres)) return genres as string[] | undefined
-  return genres
-    .map((g) => (typeof g === 'string' ? g : ((g as { name?: string })?.name ?? '')))
-    .filter(Boolean)
-}
-
-function unmatchedToImportItem(item: UnmatchedFileItem): LibraryImportItem {
-  return {
-    id: item.fullPath,
-    fullPath: item.fullPath,
-    sourceFiles:
-      item.sourceFiles && item.sourceFiles.length > 0 ? item.sourceFiles : [item.fullPath],
-    folderPath: item.bookFolder,
-    relativePath: item.relativePath,
-    folderName: extractFolderName(item.relativePath),
-    detectedTitle: item.title,
-    detectedAuthor: item.author,
-    detectedAsin: item.asin,
-    detectedSeries: item.series,
-    detectedNarrator: item.narrator,
-    detectedNarrators: item.narrators,
-    detectedDurationSeconds: item.durationSeconds ?? undefined,
-    format: item.format,
-    fileCount: item.fileCount,
-    selectedMatch: null,
-    hasSearched: false,
-    isSearching: false,
-    selected: false,
-  }
-}
-
-function matchToMetadata(result: SearchResult): AudibleBookMetadata {
-  const authors: string[] =
-    result.authors && result.authors.length > 0
-      ? result.authors.map((a) => a.name ?? '').filter(Boolean)
-      : []
-
-  // series may come back as AudibleSeries[] from the search endpoint. A book can belong to
-  // more than one series (Audnexus seriesPrimary/seriesSecondary), so every entry becomes a
-  // membership; the scalar fields stay populated from the primary for older consumers.
-  const seriesRaw = result.series as unknown
-  const seriesEntries = Array.isArray(seriesRaw) ? (seriesRaw as SeriesEntry[]) : []
-  const seriesFields = buildSeriesFields(seriesEntries)
-  const series = seriesFields.series ?? (typeof seriesRaw === 'string' ? seriesRaw : undefined)
-  const seriesNumber = seriesFields.seriesNumber ?? result.seriesNumber
-  const seriesAsin = seriesFields.seriesAsin ?? result.seriesAsin
-
-  return {
-    title: result.title ?? '',
-    asin: result.asin ?? '',
-    authors,
-    subtitle: result.subtitle,
-    series,
-    seriesNumber,
-    seriesAsin,
-    ...(seriesFields.seriesMemberships
-      ? { seriesMemberships: seriesFields.seriesMemberships }
-      : {}),
-    description: result.description,
-    publisher: result.publisher,
-    language: result.language,
-    runtime: result.runtime ?? result.lengthMinutes,
-    imageUrl: result.imageUrl,
-    // SearchResult.genres comes as objects {asin, name, type} from Audible;
-    // AudibleBookMetadata.genres expects string[] (genre names only)
-    genres: normalizeGenres(result.genres),
-    narrators: result.narrators?.map((n) => n.name ?? '').filter(Boolean),
-    publishYear: result.releaseDate?.substring(0, 4) ?? result.publishDate?.substring(0, 4),
-    metadataSource: result.metadataSource,
-    region: result.region,
-  }
-}
-
-type ImportSelectionState = Pick<
-  LibraryImportItem,
-  | 'selectedMatch'
-  | 'hasSearched'
-  | 'selected'
-  | 'matchError'
-  | 'matchAssessment'
-  | 'matchSuggestions'
->
-
-function manualMatchAssessment(
-  item: LibraryImportItem,
-  result: SearchResult,
-): ImportMatchAssessment {
-  const assessment = assessBookCandidate(libraryImportReference(item), result)
-  return {
-    decision: 'manual',
-    confidence: assessment.confidence,
-    localDurationSeconds: item.detectedDurationSeconds,
-    catalogueDurationSeconds: assessment.catalogueDurationSeconds,
-    durationDifferenceSeconds: assessment.durationDifferenceSeconds,
-    reasons: assessment.reasons,
-  }
-}
-
-function sameNarratorSnapshot(left: string[] = [], right: string[] = []): boolean {
-  return left.length === right.length && left.every((name, index) => name === right[index])
-}
-
-function restoreImportItem(
-  scan: UnmatchedFileItem,
-  existing?: ImportSelectionState,
-): LibraryImportItem {
-  const fresh = unmatchedToImportItem(scan)
-  if (!existing) return fresh
-  const assessment = existing.matchAssessment
-  // Confidence belongs to the scanned input snapshot. Changed audio/tags must be ranked again;
-  // an explicit manual choice and legacy saved matches retain their existing behavior.
-  if (
-    assessment &&
-    assessment.decision !== 'manual' &&
-    ((!fresh.detectedAsin && assessment.localDurationSeconds !== fresh.detectedDurationSeconds) ||
-      assessment.scanTitle !== fresh.detectedTitle ||
-      assessment.scanAuthor !== fresh.detectedAuthor ||
-      assessment.scanNarrator !== fresh.detectedNarrator ||
-      !sameNarratorSnapshot(assessment.scanNarrators, fresh.detectedNarrators) ||
-      assessment.scanAsin !== fresh.detectedAsin)
-  )
-    return fresh
-  return {
-    ...fresh,
-    selectedMatch: existing.selectedMatch,
-    hasSearched: existing.hasSearched,
-    selected: existing.selected,
-    matchError: existing.matchError,
-    matchAssessment:
-      assessment?.decision === 'manual' && existing.selectedMatch
-        ? manualMatchAssessment(fresh, existing.selectedMatch)
-        : assessment,
-    matchSuggestions: existing.matchSuggestions,
-  }
-}
 
 export const useLibraryImportStore = defineStore('libraryImport', () => {
   const scanJobs = useScanJobsStore()
@@ -247,12 +59,9 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
   // be imported while its match is being chosen
   const findMatchSearchCount = ref(0)
   const findMatchSearching = computed(() => findMatchSearchCount.value > 0)
-  function findMatchSearchStarted() {
-    findMatchSearchCount.value += 1
-  }
-  function findMatchSearchEnded() {
-    findMatchSearchCount.value = Math.max(0, findMatchSearchCount.value - 1)
-  }
+  const findMatchSearchStarted = () => void (findMatchSearchCount.value += 1)
+  const findMatchSearchEnded = () =>
+    void (findMatchSearchCount.value = Math.max(0, findMatchSearchCount.value - 1))
   // The root folder the page shows: its rows are the only ones in items
   const rootFolderId = ref<number | null>(null)
   // The folder shown has results: saved ones, or those of a scan that finished
@@ -311,7 +120,7 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
       if (load !== currentLoad) return
       lastScannedAt.value = saved.lastScannedAt ?? null
       scanWarnings.value = saved.warnings ?? []
-      _populateFromItems(saved.items, _loadPersistedMatches(id))
+      _populateFromItems(saved.items, loadPersistedMatches(id))
       // A past scan that found nothing is a result too
       resultsLoaded.value = saved.items.length > 0 || !!saved.lastScannedAt
       loadedFolderId.value = id
@@ -344,12 +153,12 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
     finishedAt: string,
   ) {
     if (rootFolderId.value !== folderId) return
-    _populateFromItems(unmatchedResults.items, _loadPersistedMatches(folderId))
+    _populateFromItems(unmatchedResults.items, loadPersistedMatches(folderId))
     // A load of this folder still pending would bring back older results
     ++currentLoad
     loadingLoad.value = null
     scanWarnings.value = unmatchedResults.warnings ?? []
-    _persistMatches()
+    persistMatches()
     lastScannedAt.value = finishedAt
     resultsLoaded.value = true
   }
@@ -400,45 +209,8 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
 
   // ─── localStorage persistence ──────────────────────────────────────────────
 
-  type PersistedEntry = {
-    selectedMatch: SearchResult | null
-    hasSearched: boolean
-    selected: boolean
-    matchError?: string
-    matchAssessment?: ImportMatchAssessment
-  }
-
-  function _storageKey(folderId: number): string {
-    return `listenarr-import-matches-${folderId}`
-  }
-
-  function _persistMatches(): void {
-    if (!rootFolderId.value) return
-    const state: Record<string, PersistedEntry> = {}
-    for (const [path, item] of Object.entries(items.value)) {
-      state[path] = {
-        selectedMatch: item.selectedMatch,
-        hasSearched: item.hasSearched,
-        selected: item.selected,
-        matchError: item.matchError,
-        matchAssessment: item.matchAssessment,
-      }
-    }
-    try {
-      localStorage.setItem(_storageKey(rootFolderId.value), JSON.stringify(state))
-    } catch {
-      /* non-fatal */
-    }
-  }
-
-  function _loadPersistedMatches(folderId: number): Record<string, PersistedEntry> {
-    try {
-      const raw = localStorage.getItem(_storageKey(folderId))
-      if (!raw) return {}
-      return JSON.parse(raw) as Record<string, PersistedEntry>
-    } catch {
-      return {}
-    }
+  function persistMatches(): void {
+    if (rootFolderId.value) saveMatches(rootFolderId.value, items.value)
   }
 
   // ─── Region-aware search ──────────────────────────────────────────────────
@@ -507,23 +279,12 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
         metadataFetchCount.value++
         // ASIN results are authoritative — take the first result directly without author comparison
         const outcome = byAsin
-          ? {
-              match: results[0] ?? null,
-              assessment: {
-                decision: results.length ? 'automatic' : 'no-match',
-                confidence: results.length ? 1 : 0,
-                localDurationSeconds: item.detectedDurationSeconds,
-                catalogueDurationSeconds: results[0]
-                  ? catalogueDurationSeconds(results[0])
-                  : undefined,
-                reasons: ['Direct ASIN lookup'],
-              } as ImportMatchAssessment,
-              suggestions: [] as RankedCandidate[],
-            }
+          ? directAsinOutcome(results, item)
           : await verifiedAutomaticMatch(
               results,
               searchParams.title ?? '',
               item,
+              await _configuredRegion(),
               () => run === currentMatchingRun && isProcessing.value,
             )
         const assessment: ImportMatchAssessment = outcome.assessment
@@ -536,14 +297,7 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
         const current = items.value[id]
         if (!current || matchingRows.get(id) !== run || rootFolderId.value !== folderId) continue
         matchingRows.delete(id)
-        if (
-          current.detectedTitle !== item.detectedTitle ||
-          current.detectedAuthor !== item.detectedAuthor ||
-          current.detectedAsin !== item.detectedAsin ||
-          current.detectedNarrator !== item.detectedNarrator ||
-          !sameNarratorSnapshot(current.detectedNarrators, item.detectedNarrators) ||
-          current.detectedDurationSeconds !== item.detectedDurationSeconds
-        ) {
+        if (scanSnapshotChanged(current, item)) {
           items.value = {
             ...items.value,
             [id]: { ...current, isSearching: false, hasSearched: false },
@@ -562,7 +316,7 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
             matchSuggestions: outcome.suggestions,
           },
         }
-        _persistMatches()
+        persistMatches()
       } catch {
         const current = items.value[id]
         if (current && matchingRows.get(id) === run && rootFolderId.value === folderId)
@@ -575,27 +329,6 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
       }
     }
     if (run === currentMatchingRun) isProcessing.value = false
-  }
-
-  async function verifiedAutomaticMatch(
-    results: SearchResult[],
-    title: string,
-    item: LibraryImportItem,
-    isCurrentRun: () => boolean,
-  ) {
-    const reference = libraryImportReference(item, title)
-    const prepared = await prepareCandidates(results, reference, {
-      region: await _configuredRegion(),
-      isActive: isCurrentRun,
-    })
-    const suggestions = rankBookCandidates(prepared.results, reference)
-    const outcome = chooseCandidate(suggestions, reference.durationSeconds)
-    if (prepared.incomplete) {
-      outcome.match = null
-      outcome.assessment.decision = 'low-confidence'
-      outcome.assessment.reasons.push('Matching stopped before all editions could be verified')
-    }
-    return { ...outcome, suggestions }
   }
 
   // ─── Match management ─────────────────────────────────────────────────────
@@ -613,14 +346,14 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
       isSearching: false,
       matchAssessment: manualMatchAssessment(item, match),
     }
-    _persistMatches()
+    persistMatches()
   }
 
   function clearMatch(id: string) {
     const item = items.value[id]
     if (!item) return
     items.value[id] = { ...item, selectedMatch: null, selected: false, matchAssessment: undefined }
-    _persistMatches()
+    persistMatches()
   }
 
   // ─── Selection ────────────────────────────────────────────────────────────
@@ -629,7 +362,7 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
     const item = items.value[id]
     if (!item) return
     items.value[id] = { ...item, selected: !item.selected }
-    _persistMatches()
+    persistMatches()
   }
 
   function toggleSelectAll() {
@@ -639,53 +372,10 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
         items.value[item.id] = { ...item, selected: !allSelected }
       }
     }
-    _persistMatches()
+    persistMatches()
   }
 
   // ─── Import ───────────────────────────────────────────────────────────────
-
-  // Enrich metadata with full Audible data before adding to library.
-  // Search results often have authors: [{ asin, name: undefined }] — the full
-  // metadata fetch is the only way to get real author/narrator names.
-  async function _enrichMetadata(match: SearchResult): Promise<AudibleBookMetadata> {
-    // A match saved before regions were recorded has none: use (and keep) the configured region
-    const region = match.region || (await _configuredRegion())
-    const base = { ...matchToMetadata(match), region }
-    if (!match.asin) return base
-    const notFound = new MatchRecordNotFoundError(
-      `Audible ${regionLabel(region)} has no record for ${match.asin}. ` +
-        'Use "Search for a match" to pick the book again, in the right region.',
-    )
-    type AudiblePayload = {
-      asin?: string
-      title?: string
-      authors?: { name?: string }[]
-      narrators?: { name?: string }[]
-      series?: SeriesEntry[]
-    }
-    let resp: { source?: string; metadata?: AudiblePayload } | AudiblePayload
-    try {
-      resp = await apiService.getAudibleMetadata<
-        { source?: string; metadata?: AudiblePayload } | AudiblePayload
-      >(match.asin, region)
-    } catch (e: unknown) {
-      if ((e as { status?: number })?.status === 404) throw notFound
-      throw new Error(`Audible metadata lookup failed: ${(e as Error)?.message ?? 'unknown error'}`)
-    }
-    const raw = recordOfResponse<AudiblePayload>(resp)
-    if (isEmptyRecord(raw)) throw notFound
-    const enrichedAuthors = (raw.authors ?? []).map((a) => a?.name ?? '').filter(Boolean)
-    const enrichedNarrators = (raw.narrators ?? []).map((n) => n?.name ?? '').filter(Boolean)
-    // The product record is the better source of series data than the search match, and
-    // its memberships and legacy scalars have to move together.
-    const enrichedSeries = buildSeriesFields(raw.series)
-    return {
-      ...base,
-      ...(enrichedAuthors.length > 0 ? { authors: enrichedAuthors } : {}),
-      ...(enrichedNarrators.length > 0 ? { narrators: enrichedNarrators } : {}),
-      ...(enrichedSeries.seriesMemberships ? enrichedSeries : {}),
-    }
-  }
 
   async function importSelected(
     rootFolderPath: string,
@@ -700,86 +390,21 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
       const match = item.selectedMatch!
       const importAction = action.value
       try {
-        let audiobookId: number
-        let expectedBasePath: string | undefined
-        try {
-          const metadata = await _enrichMetadata(match)
-          const sanitizedMatch = {
-            ...match,
-            genres: normalizeGenres(match.genres),
-            series: Array.isArray(match.series)
-              ? ((match.series as Array<{ name?: string }>)[0]?.name ?? undefined)
-              : match.series,
-          }
-          const { audiobook } = await apiService.addToLibrary(metadata, {
-            monitored: monitor.value != 'none',
-            qualityProfileId,
-            ...(importAction === 'none'
-              ? { destinationPath: item.folderPath }
-              : { destinationRoot: rootFolderPath }),
-            searchResult: sanitizedMatch,
-          })
-          audiobookId = audiobook.id
-          expectedBasePath = audiobook.basePath
-        } catch (e: unknown) {
-          // 409 = book already in library, extract existing audiobook from response body
-          const err = e as { status?: number; body?: unknown }
-          const profileError = getApiValidationError(e, 'qualityProfileId')
-          if (profileError) throw new Error(profileError.message)
-          if (err?.status === 409 && err?.body) {
-            const body = typeof err.body === 'string' ? JSON.parse(err.body) : err.body
-            if (body?.audiobook?.id) {
-              audiobookId = body.audiobook.id
-              // Keep authoritative placement, or let the server prepare an empty book
-              // under its filesystem and audiobook locks. Never swallow a failed relocation.
-              if (importAction !== 'none' && rootFolderPath) {
-                expectedBasePath = (
-                  await apiService.prepareLibraryImportDestination(audiobookId, rootFolderPath)
-                ).target
-              }
-            } else {
-              throw e
-            }
-          } else {
-            throw e
-          }
-        }
-        if (importAction !== 'none' && !expectedBasePath?.trim()) {
-          throw new Error('The server did not confirm the audiobook library folder.')
-        }
-        const importResult = await apiService.startManualImport({
-          path: item.folderPath,
-          mode: 'interactive',
+        const itemWarnings = await importItemToLibrary(item, {
+          rootFolderPath,
+          qualityProfileId,
+          monitored: monitor.value != 'none',
           action: importAction,
-          includeCompanionFiles: importAction !== 'none',
-          cleanupEmptySourceFolders: importAction === 'move',
-          items: item.sourceFiles.map((fullPath) => ({
-            fullPath,
-            matchedAudiobookId: audiobookId,
-            ...(importAction !== 'none' ? { expectedBasePath } : {}),
-          })),
+          configuredRegion: _configuredRegion,
         })
-        const failedResult = importResult.results?.find((result) => !result.success)
-        if (failedResult || importResult.importedCount !== item.sourceFiles.length) {
-          const reason = failedResult?.error ?? failedResult?.skipReason
-          throw new Error(
-            reason ??
-              `Only ${importResult.importedCount} of ${item.sourceFiles.length} file(s) were imported`,
-          )
-        }
-
-        for (const result of importResult.results ?? []) {
-          if (result.success && result.warning && !warnings.includes(result.warning)) {
-            warnings.push(result.warning)
-          }
-        }
+        for (const warning of itemWarnings) if (!warnings.includes(warning)) warnings.push(warning)
 
         // Remove imported item from store only after the backend confirms every
         // source file represented by this book row was registered successfully.
         const updated = { ...items.value }
         delete updated[item.id]
         items.value = updated
-        _persistMatches()
+        persistMatches()
         imported++
       } catch (e) {
         if (e instanceof MatchRecordNotFoundError) {
@@ -797,7 +422,7 @@ export const useLibraryImportStore = defineStore('libraryImport', () => {
                 matchError: e.message,
               },
             }
-            _persistMatches()
+            persistMatches()
           }
         }
         const msg = `${item.folderName}: ${(e as Error)?.message ?? 'Import failed'}`

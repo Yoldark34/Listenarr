@@ -18,18 +18,15 @@
 import type { JobEventSource } from '@/services/jobEvents/jobEventTypes'
 
 // An event source a test drives: the unit tests of the service, and the frontend-integration tests, which
-// have no SignalR. It is handed the events the server would send, the reconnection of the connection, and
-// the loss of it
+// have no SignalR. It is handed the events the server would send and the reconnection of the connection
 export interface StubJobEventSource extends JobEventSource {
   push: (eventName: string, event: unknown) => void
   connect: () => void
-  disconnect: () => void
 }
 
 export function createStubJobEventSource(): StubJobEventSource {
   const eventListeners = new Set<(eventName: string, event: unknown) => void>()
   const connectedListeners = new Set<() => void>()
-  const disconnectedListeners = new Set<() => void>()
   const subscribe = <T>(set: Set<T>, listener: T) => {
     set.add(listener)
     return () => set.delete(listener)
@@ -37,9 +34,7 @@ export function createStubJobEventSource(): StubJobEventSource {
   return {
     onEvent: (listener) => subscribe(eventListeners, listener),
     onConnected: (listener) => subscribe(connectedListeners, listener),
-    onDisconnected: (listener) => subscribe(disconnectedListeners, listener),
     push: (eventName, event) => eventListeners.forEach((listener) => listener(eventName, event)),
     connect: () => connectedListeners.forEach((listener) => listener()),
-    disconnect: () => disconnectedListeners.forEach((listener) => listener()),
   }
 }

@@ -215,7 +215,6 @@ describe('job events: catching up on missed events', () => {
     await t.startSyncedAt(4)
     t.answerQuery('replay', () => ({ events: [envelope(5), envelope(6)] }))
 
-    t.source.disconnect()
     t.source.connect()
     await t.settle()
 
