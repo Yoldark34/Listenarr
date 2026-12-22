@@ -23,6 +23,7 @@ import {
   RESYNC_MAX_TRIES,
   RESYNC_WINDOW_MS,
 } from '@/services/jobEvents/jobEventConstants'
+import { catchUpOnce } from '@/services/jobEvents/jobEventCatchUp'
 import { compareJobEventIds, parseJobEventId } from '@/services/jobEvents/jobEventId'
 import type { ResyncAnswer } from '@/services/jobEvents/jobEventTypes'
 import type { ServiceContext, TypeState } from '@/services/jobEvents/jobEventState'
@@ -139,9 +140,18 @@ async function runSeries(ctx: ServiceContext, state: TypeState): Promise<void> {
           const id = parseJobEventId(event.eventId)
           return !!id && compareJobEventIds(id, last) > 0
         })
-        await ctx.catchUp(state)
+        // Never a resync from here: it would wait on this very series. A catch-up that needs one is a
+        // failed try, and the series goes round again
+        // (A stop during it makes its reason null: it checks that itself)
+        const reason = await catchUpOnce(ctx, state)
+        if (!reason) return
+        ctx.deps.log.warn(
+          `[jobEvents] ${state.jobType}: the catch-up after the resync failed: ${reason}`,
+        )
+        state.busy = 'resync'
+      } else {
+        return
       }
-      return
     }
     if (attempt === RESYNC_MAX_TRIES) break
     const delay = retryDelayMs(attempt)

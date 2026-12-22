@@ -82,6 +82,8 @@ export class JobEventServer {
   unreachable = false
   /** The list of the scans fails (the other queries answer): a page cannot resync. */
   listFailing = false
+  /** The latest event the list names while it is frozen (null: the server had none), else undefined. */
+  private frozenListedLatest: string | null | undefined = undefined
   /** How many events a page may miss and still replay them: the limit the server announces. */
   eventReplayLimit = EVENT_REPLAY_LIMIT
   /** The code the server refuses a replay with (events_unavailable, ...), or null when it replays. */
@@ -108,6 +110,23 @@ export class JobEventServer {
   /** The events the server has sent so far (the controls send theirs a moment after they are called). */
   get eventCount() {
     return this.buffer.length
+  }
+
+  /** The id of the server's latest event. */
+  get latestEventIdNow() {
+    return this.latestEventId()
+  }
+
+  /**
+   * From now on the list names the latest event it has now, though its scans go on being the current
+   * ones: the state of a server that lists what an event ago, for a page that holds a later event.
+   */
+  freezeListedLatestEventId() {
+    this.frozenListedLatest = this.latestEventId()
+  }
+
+  unfreezeListedLatestEventId() {
+    this.frozenListedLatest = undefined
   }
 
   /** Stops telling a page's hub the events: the page misses them, as in a frozen or disconnected tab. */
@@ -542,7 +561,8 @@ export class JobEventServer {
       .reverse()
     return {
       jobs,
-      latestEventId: this.latestEventId(),
+      latestEventId:
+        this.frozenListedLatest === undefined ? this.latestEventId() : this.frozenListedLatest,
       bootTimestamp: this.boot,
       eventReplayLimit: this.eventReplayLimit,
     }

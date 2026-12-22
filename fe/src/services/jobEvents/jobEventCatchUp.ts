@@ -66,26 +66,38 @@ function planRanges(state: TypeState, fromLast: boolean): ReplayPlan {
   return { ranges, missing }
 }
 
+// A catch-up asked for by the tab (a gap, a reconnection, the tab shown again): when it cannot fill the
+// gap, it resyncs
 export async function catchUpType(
   ctx: ServiceContext,
   state: TypeState,
   options: { fromLast?: boolean } = {},
 ): Promise<void> {
-  if (state.busy || state.outOfSync) return
+  const reason = await catchUpOnce(ctx, state, options)
+  if (reason) await ctx.resync(state, reason)
+}
+
+// The catch-up itself: null when it is done (or no longer this one's), else why a resync is needed. It
+// never starts the resync: a resync's own series catches up too, and waiting on a resync there is
+// waiting on itself (the series decides what its failed catch-up costs)
+export async function catchUpOnce(
+  ctx: ServiceContext,
+  state: TypeState,
+  options: { fromLast?: boolean } = {},
+): Promise<string | null> {
+  if (state.busy || state.outOfSync) return null
   // Synced before the boot's first event: no id to replay from (a range needs a real event id)
   if (state.last!.count < 0) {
-    await ctx.resync(state, 'no event applied yet in this boot')
-    return
+    return 'no event applied yet in this boot'
   }
   const plan = planRanges(state, options.fromLast === true)
   if (plan.ranges.length === 0) {
     // Nothing missing: what was held is in order, or already known
     ctx.playInOrder(state, drain(state))
-    return
+    return null
   }
   if (plan.missing !== null && plan.missing > ctx.replayLimit.value) {
-    await ctx.resync(state, `${plan.missing} events missed, past the replay limit`)
-    return
+    return `${plan.missing} events missed, past the replay limit`
   }
   state.busy = 'catchUp'
   const epoch = ctx.epoch()
@@ -97,7 +109,7 @@ export async function catchUpType(
     replayed = (await ctx.ask<ReplayAnswer>(state.jobType, 'replay', { ranges: plan.ranges }))
       .events
   } catch (error) {
-    if (overtaken()) return
+    if (overtaken()) return null
     state.busy = null
     const refusal = error instanceof JobEventRequestError ? error.code : null
     const reason =
@@ -105,14 +117,13 @@ export async function catchUpType(
         ? `the replay was refused: ${refusal}`
         : 'the replay failed'
     ctx.deps.log.warn(`[jobEvents] ${state.jobType}: ${reason}; resyncing`)
-    await ctx.resync(state, reason)
-    return
+    return reason
   }
-  if (overtaken()) return
+  if (overtaken()) return null
   // What came while the replay was on its way is played after it, in id order
   const events = [...replayed, ...drain(state)]
   state.busy = null
-  if (!ctx.playInOrder(state, events)) await ctx.resync(state, 'a gap is left after the replay')
+  return ctx.playInOrder(state, events) ? null : 'a gap is left after the replay'
 }
 
 // Takes the held events out, in id order

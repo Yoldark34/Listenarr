@@ -155,6 +155,12 @@ describe('job events: catching up on missed events', () => {
   ])('resyncs at once, with no retry, when the replay is refused (%s)', async (code, status) => {
     const t = setUpService()
     await t.startSyncedAt(2)
+    // The state it then fetches has the event the replay could not place
+    t.setResync(async () => ({
+      latestEventId: eventId(5),
+      bootTimestamp: BOOT,
+      eventReplayLimit: 300,
+    }))
     t.answerQuery('replay', () => {
       throw new JobEventRequestError('refused', status, { code })
     })

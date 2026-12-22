@@ -37,6 +37,8 @@ import {
 const LATEST_CHECK_INTERVAL_MS = 30_000
 const RESYNC_FIRST_DELAY_MS = 2_000
 const RESYNC_SECOND_DELAY_MS = 4_000
+const RESYNC_THIRD_DELAY_MS = 8_000
+const RESYNC_FOURTH_DELAY_MS = 16_000
 const RESYNC_MAX_TRIES = 5
 const REPLAY_LIMIT_FOR_TESTS = 2
 
@@ -269,6 +271,52 @@ test.describe('a tab that misses the events of the server (API-stubbed)', () => 
       }
       await expect(banner(tab)).toHaveCount(0)
       await expect(scanRows(tab)).toHaveCount(0)
+    })
+
+    // The resync leaves a gap (its list names an older event than the one the tab holds) and the replay
+    // that would fill it is refused: that is a failed try like a failed list, counted and tried again,
+    // and the series ends in the red message, not waiting on itself for ever
+    test('says so in red when the catch-up after the resync keeps failing, and Sync now recovers', async ({
+      page,
+      api,
+    }) => {
+      await stubHeldScan(api, 'before')
+      const tab = await openJobsTab(page, api, { clock: true })
+      await expect(scanRows(tab)).toHaveCount(1)
+      await pauseClock(tab)
+      api.jobEvents.freezeListedLatestEventId()
+      api.jobEvents.replayRefusedWith = 'events_unavailable'
+
+      // The tab misses an event and then hears the next one: a gap, which the server will not replay
+      api.jobEvents.mute(api.hubOf(tab))
+      await stubHeldScan(api, 'missed')
+      api.jobEvents.unmute(api.hubOf(tab))
+      await stubHeldScan(api, 'last')
+
+      // Each failed try waits its delay, which the test moves once the page says it waits
+      for (const [attempt, delay] of [
+        [1, RESYNC_FIRST_DELAY_MS],
+        [2, RESYNC_SECOND_DELAY_MS],
+        [3, RESYNC_THIRD_DELAY_MS],
+        [4, RESYNC_FOURTH_DELAY_MS],
+      ] as const) {
+        await expect
+          .poll(async () => {
+            const { trying } = await syncStatus(tab)
+            return trying?.attempt === attempt && trying.nextTryAt !== null
+          })
+          .toBe(true)
+        await tab.clock.runFor(delay)
+      }
+      await expect(banner(tab)).toBeVisible()
+      expect((await syncStatus(tab)).trying).toBeNull()
+
+      api.jobEvents.unfreezeListedLatestEventId()
+      api.jobEvents.replayRefusedWith = null
+      await banner(tab).getByRole('button', { name: 'Sync now' }).click()
+
+      await expect(banner(tab)).toHaveCount(0)
+      await expect(scanRows(tab)).toHaveCount(3)
     })
 
     // The message wraps on a narrow screen: the page below it starts where it ends, not under it

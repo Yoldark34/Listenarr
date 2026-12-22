@@ -403,3 +403,37 @@ test.describe('replay', () => {
     expect(status(reply)).toBe(410)
   })
 })
+
+test.describe('a list that names an older latest event', () => {
+  const list = (server: JobEventServer) =>
+    server.query({
+      method: 'POST',
+      url: '/api/v1/job-events/queries',
+      headers: {},
+      body: { jobType: 'UnmatchedScan', query: 'list', payload: {} },
+    }) as ApiReply & { body: { latestEventId: string | null; jobs: unknown[] } }
+
+  test('names the event it was frozen at while the scans it lists are the current ones', async () => {
+    const { server, ownScan } = await setUp()
+    await ownScan('first')
+    const frozenAt = (await list(server)).body.latestEventId
+    server.freezeListedLatestEventId()
+
+    await ownScan('second', SCAN_B, ARCHIVE)
+    const frozen = (await list(server)).body
+
+    expect(frozen.latestEventId).toBe(frozenAt)
+    expect(frozen.jobs).toHaveLength(2)
+  })
+
+  test('names the latest event again once it is let go', async () => {
+    const { server, ownScan } = await setUp()
+    await ownScan('first')
+    server.freezeListedLatestEventId()
+    await ownScan('second', SCAN_B, ARCHIVE)
+
+    server.unfreezeListedLatestEventId()
+
+    expect((await list(server)).body.latestEventId).toBe(server.latestEventIdNow)
+  })
+})
