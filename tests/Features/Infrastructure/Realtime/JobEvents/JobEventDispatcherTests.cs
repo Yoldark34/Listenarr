@@ -109,6 +109,30 @@ public sealed class JobEventDispatcherTests : BaseTests
         Assert.Contains(nameof(NoConstructorRequest), failure.Message);
     }
 
+    // Two handlers for one job type would answer by whichever registered first: found at registration instead
+    [Fact]
+    public void Constructor_TwoHandlersForOneJobType_FailsAtRegistration_NamingTheType()
+    {
+        var failure = Assert.Throws<InvalidOperationException>(
+            () => new JobEventDispatcher(
+                [new EchoHandler(EchoJobType), new EchoHandler(EchoJobType)],
+                new JobEventQueue(NullLogger<JobEventQueue>.Instance)));
+
+        Assert.Contains(EchoJobType, failure.Message);
+    }
+
+    // A null in the ranges is a wrong payload, named by the field, never a null reference
+    [Fact]
+    public async Task ExecuteQueryAsync_ReplayWithANullRange_IsAnErrorAnswer_NotAnException()
+    {
+        var harness = new Harness();
+
+        var answered = await harness.ReplayAsync(new { ranges = new object?[] { null } });
+
+        Assert.True(answered.Status is 400 or 409, $"Status {answered.Status}");
+        Assert.IsType<JobEventError>(answered.Body);
+    }
+
     private sealed class UnbindableHandler : IJobEventHandler
     {
         public string JobType => "Unbindable";

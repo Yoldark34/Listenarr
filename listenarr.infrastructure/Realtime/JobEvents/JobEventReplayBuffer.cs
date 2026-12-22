@@ -109,7 +109,8 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
             parsed = [];
             foreach (var range in ranges)
             {
-                if (!JobEventId.TryParse(range.After, out var after)) return false;
+                // A null in the list is not a range (the payload binder lets one through for a list of objects)
+                if (range == null || !JobEventId.TryParse(range.After, out var after)) return false;
                 JobEventId? until = null;
                 if (range.Until != null)
                 {

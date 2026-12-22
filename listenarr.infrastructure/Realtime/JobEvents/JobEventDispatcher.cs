@@ -73,10 +73,14 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
         // The same UUID in upper and lower case is one browser: origins are compared as the strings they hold
         private static string Normalized(string uuid) => uuid.ToLowerInvariant();
 
-        // Every request type is checked once here, so a handler the binder can't serve fails at startup
+        // One handler per job type, and every request type checked once here, so a registration the service can't serve
+        // fails at startup instead of at the first request
         private static IReadOnlyList<IJobEventHandler> Registered(IEnumerable<IJobEventHandler> handlers)
         {
             var registered = handlers.ToList();
+            var twice = registered.GroupBy(handler => handler.JobType).FirstOrDefault(group => group.Count() > 1);
+            if (twice != null)
+                throw new InvalidOperationException($"Two job event handlers are registered for the job type {twice.Key}.");
             foreach (var handler in registered)
             {
                 foreach (var command in handler.Commands) JobPayloadBinder.EnsureBindable(command.RequestType);
