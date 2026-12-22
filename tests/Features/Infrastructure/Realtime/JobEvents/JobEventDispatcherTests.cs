@@ -71,6 +71,59 @@ public sealed class JobEventDispatcherTests : BaseTests
         Assert.Equal(resend, Assert.Single(harness.Echo.Calls).Resend);
     }
 
+    // An explicit null is a wrong value, not a first send: refused by its field, like any other wrong payload
+    [Fact]
+    public async Task ExecuteCommandAsync_ANullResend_Is400InvalidPayloadNamingTheField_AndTheHandlerIsNotCalled()
+    {
+        var harness = new Harness();
+        var envelope = JsonSerializer.Deserialize<JobCommandEnvelope>(
+            """{"browserId":"6f1f6d2a-3c3e-4b8a-9d57-0a1b2c3d4e5f","sessionId":"0c4b8e1a-52d7-4f3b-8a69-1e2d3c4b5a69","jobType":"EchoJob","command":"echo","resend":null,"payload":{"rootFolderId":7,"jobExternalId":"11111111-2222-3333-4444-555555555555"}}""")!;
+
+        var answered = await harness.Dispatcher.ExecuteCommandAsync(envelope, CancellationToken.None);
+
+        var error = AssertError(answered, 400, JobEventErrorCodes.InvalidPayload);
+        Assert.Equal(["resend"], error.FieldErrors!.Select(fieldError => fieldError.Field));
+        Assert.Empty(harness.Echo.Calls);
+    }
+
+    // The same browser in upper and lower case is one origin, so one participant, one joiner
+    [Fact]
+    public async Task ExecuteCommandAsync_AnUpperCaseUuid_ReachesTheHandlerLowerCased()
+    {
+        var harness = new Harness();
+
+        await harness.Dispatcher.ExecuteCommandAsync(
+            Command(browserId: BrowserId.ToUpperInvariant(), sessionId: SessionId.ToUpperInvariant()),
+            CancellationToken.None);
+
+        Assert.Equal(new JobEventOrigin(BrowserId, SessionId), Assert.Single(harness.Echo.Calls).Origin);
+    }
+
+    // A request type the binder can't build is found when the handlers are registered, not on the first request
+    [Fact]
+    public void Constructor_ARequestTypeWithoutAPublicConstructor_FailsAtRegistration()
+    {
+        var failure = Assert.Throws<InvalidOperationException>(
+            () => new JobEventDispatcher([new UnbindableHandler()], new JobEventQueue(NullLogger<JobEventQueue>.Instance)));
+
+        Assert.Contains(nameof(NoConstructorRequest), failure.Message);
+    }
+
+    private sealed class UnbindableHandler : IJobEventHandler
+    {
+        public string JobType => "Unbindable";
+
+        public IReadOnlyList<JobCommandDescriptor> Commands =>
+            [JobCommandDescriptor.Create<NoConstructorRequest, EchoAnswer>("go", (_, _, _) => Task.FromResult(JobHandlerResult.Ok(new EchoAnswer(""))))];
+
+        public IReadOnlyList<JobQueryDescriptor> Queries => [];
+    }
+
+    private sealed class NoConstructorRequest
+    {
+        private NoConstructorRequest() { }
+    }
+
     // Stored in every job and event and sent to every tab, so bounded: only the 36-character form of a UUID passes
     [Theory]
     [InlineData("browser-1", SessionId, "browserId")]

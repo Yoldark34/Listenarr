@@ -76,13 +76,15 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
 
                 // Full: the sender can't keep up (or is stuck). The type's pending events, this one
                 // included, are dropped and marked lost, and one overflow event, with the next id, tells
-                // the tabs to resync the type
+                // the tabs to resync the type. The pending cap (1000) is larger than the replay buffer (500 events per
+                // type): the oldest dropped events may already be out of the buffer, and the rest are marked lost, so
+                // a replay across the overflow is refused (events_unavailable) and the tab resyncs instead
                 state.Replay.Add(jobEvent);
                 var dropped = DropPending(jobType, state);
                 dropped.Add(jobEvent);
                 foreach (var droppedEvent in dropped) state.Replay.MarkLost(droppedEvent);
                 _logger.LogWarning(
-                    "The {JobType} job event queue is full: {Count} pending events were dropped and an overflow event was queued",
+                    "The {JobType} job event queue is full (a send is stuck or too slow): {Count} pending events were dropped and an overflow event was queued; tabs resync",
                     jobType,
                     dropped.Count);
                 Append(state, Create(

@@ -298,7 +298,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
                 // lock only, which the gate never waits for: queuing never blocks, nothing is sent here. Each is
                 // the server's own change, so no triggeredBy
                 if (tookTheJob) AnnounceTaken(unmatchedScanJob);
-                else if (wasActive && status is UnmatchedScanStatus.Completed or UnmatchedScanStatus.Failed)
+                else if (wasActive && (status is UnmatchedScanStatus.Completed or UnmatchedScanStatus.Failed))
                     AnnounceEnded(unmatchedScanJob, null);
             }
         }

@@ -28,9 +28,10 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
         private const int OkStatus = 200;
         private const string BrowserIdField = "browserId";
         private const string SessionIdField = "sessionId";
+        private const string ResendField = "resend";
         // Only the 36-character form with hyphens: braces or none would be other spellings of the same id
         private const string UuidFormat = "D";
-        private readonly IReadOnlyList<IJobEventHandler> _handlers = handlers.ToList();
+        private readonly IReadOnlyList<IJobEventHandler> _handlers = Registered(handlers);
 
         public async Task<JobHandlerResult> ExecuteCommandAsync(JobCommandEnvelope envelope, CancellationToken cancellationToken)
         {
@@ -42,6 +43,8 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
                 .Select(id => new JobFieldError(id.Item1, "Must be a UUID."))
                 .ToArray();
             if (notUuids.Length > 0) return JobHandlerResult.InvalidPayload(notUuids);
+            if (envelope is { ResendGiven: true, Resend: null })
+                return JobHandlerResult.InvalidPayload([new JobFieldError(ResendField, "Must be true or false.")]);
             var handler = HandlerOf(envelope.JobType);
             if (handler == null) return Refuse(JobEventErrorCodes.UnknownJobType, $"The job type '{envelope.JobType}' is not known.");
             var command = handler.Commands.FirstOrDefault(candidate => candidate.Name == envelope.Command);
@@ -49,7 +52,7 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
             if (!JobPayloadBinder.TryBind(command.RequestType, envelope.Payload, out var request, out var fieldErrors))
                 return JobHandlerResult.InvalidPayload([.. fieldErrors]);
             return await command.Handle(
-                new JobCommandContext(new JobEventOrigin(envelope.BrowserId, envelope.SessionId), envelope.Resend),
+                new JobCommandContext(new JobEventOrigin(Normalized(envelope.BrowserId), Normalized(envelope.SessionId)), envelope.Resend is true),
                 request!,
                 cancellationToken);
         }
@@ -65,6 +68,22 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
             if (!JobPayloadBinder.TryBind(query.RequestType, envelope.Payload, out var request, out var fieldErrors))
                 return JobHandlerResult.InvalidPayload([.. fieldErrors]);
             return await query.Handle(request!, cancellationToken);
+        }
+
+        // The same UUID in upper and lower case is one browser: origins are compared as the strings they hold
+        private static string Normalized(string uuid) => uuid.ToLowerInvariant();
+
+        // Every request type is checked once here, so a handler the binder can't serve fails at startup
+        private static IReadOnlyList<IJobEventHandler> Registered(IEnumerable<IJobEventHandler> handlers)
+        {
+            var registered = handlers.ToList();
+            foreach (var handler in registered)
+            {
+                foreach (var command in handler.Commands) JobPayloadBinder.EnsureBindable(command.RequestType);
+                foreach (var query in handler.Queries) JobPayloadBinder.EnsureBindable(query.RequestType);
+            }
+
+            return registered;
         }
 
         private static bool IsUuid(string value) => Guid.TryParseExact(value, UuidFormat, out _);

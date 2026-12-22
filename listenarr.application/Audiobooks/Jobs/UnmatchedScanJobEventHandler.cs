@@ -90,9 +90,10 @@ namespace Listenarr.Application.Audiobooks.Jobs
         ];
 
         // Idempotent by the scan's external id: the same start again (a retry, another tab) answers the scan it led to
-        // and acts on nothing. origin is null for the old endpoint, which has no browser behind it, and that endpoint
-        // has no resend flag, so it passes resend: true (an id it repeats can only be a retry). resend: the tab sends it again after no answer; it changes only
-        // what a start of an id whose scan already ended is answered (see UnmatchedScanQueueService.EnqueueAsync)
+        // and acts on nothing. origin is null for the old endpoint, which has no browser behind it.
+        // resend is true when the tab sends the start again after no answer; it changes only what a start of an id
+        // whose scan already ended is answered (see UnmatchedScanQueueService.EnqueueAsync). The old endpoint has no
+        // resend flag, so it passes true: an id it repeats can only be a retry
         public async Task<JobHandlerResult> StartAsync(
             int rootFolderId,
             Guid jobExternalId,
@@ -209,9 +210,9 @@ namespace Listenarr.Application.Audiobooks.Jobs
             return JobHandlerResult.Ok(new UnmatchedScanStopResponse(jobExternalId, actors, latestEventId, status));
         }
 
-        // The empty id names nothing: refused on the job event service, while the old endpoints answered it as any
-        // id nothing is known of
-        // A resend is only logged: these commands are idempotent, so the answer does not depend on it
+        // Runs a stop or an acknowledgement: the empty id names nothing, so it is refused on the job event service
+        // (the old endpoints answered it as any id nothing is known of). A resend is only logged: these commands are
+        // idempotent, so the answer does not depend on it
         private Task<JobHandlerResult> Checked(Guid jobExternalId, Func<JobHandlerResult> run, string command, JobCommandContext context)
         {
             if (context.Resend)

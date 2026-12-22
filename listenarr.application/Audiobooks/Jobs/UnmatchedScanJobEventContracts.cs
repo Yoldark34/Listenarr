@@ -203,6 +203,10 @@ namespace Listenarr.Application.Audiobooks.Jobs
 
         [JsonPropertyName("ended")]
         public UnmatchedScanEnd? Ended { get; init; }
+
+        // For an id that joined a scan: the scan it led to
+        [JsonPropertyName("scanJobExternalId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+        public Guid? ScanJobExternalId { get; init; }
     }
 
     // A scan's status and results; none, with what became of it, for a scan the server no longer holds
@@ -215,6 +219,10 @@ namespace Listenarr.Application.Audiobooks.Jobs
     {
         [JsonPropertyName("status")]
         public string Status { get; } = status;
+
+        // For an id that joined a scan: the scan it led to
+        [JsonPropertyName("scanJobExternalId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+        public Guid? ScanJobExternalId { get; init; }
 
         [JsonPropertyName("error")]
         public string? Error { get; init; }

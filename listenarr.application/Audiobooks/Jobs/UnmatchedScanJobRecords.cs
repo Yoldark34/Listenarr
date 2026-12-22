@@ -32,7 +32,10 @@ namespace Listenarr.Application.Audiobooks.Jobs
         // How the job ended, for a record made by a Replaced or Expired drop
         UnmatchedScanEnd? End = null,
         // For the record of an id that joined a scan: the scan's own jobExternalId, whose end this is
-        Guid? ScanJobExternalId = null);
+        Guid? ScanJobExternalId = null,
+        // For the record of a scan that had joined ids: they follow its latest sent event (the drop's own event is sent
+        // after the records are made)
+        IReadOnlyList<Guid>? JoinedIds = null);
 
     // The records of the ids the server holds no job for, oldest first. Not thread-safe: the queue
     // guards it with its _enqueueGate (a cancel or a start checks and records in one step with the job)
@@ -59,7 +62,10 @@ namespace Listenarr.Application.Audiobooks.Jobs
         // The id of the latest event sent for a job already recorded (its drop was announced, and sent after)
         public void SetLatestEventId(Guid jobExternalId, JobEventId eventId)
         {
-            if (!_held.TrySetLatestEventId(jobExternalId, eventId)) _preStart.TrySetLatestEventId(jobExternalId, eventId);
+            if (!_held.TrySetLatestEventId(jobExternalId, eventId) && !_preStart.TrySetLatestEventId(jobExternalId, eventId)) return;
+            // A joined id's own record has no joined ids, so this goes one level only
+            if (TryGet(jobExternalId, out var record) && record?.JoinedIds is { } joinedIds)
+                foreach (var joinedId in joinedIds) SetLatestEventId(joinedId, eventId);
         }
 
         public bool TryGet(Guid jobExternalId, out UnmatchedScanJobRecord? record) =>

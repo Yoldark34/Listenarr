@@ -110,6 +110,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
                             null);
                     record = record with { Actors = unmatchedScanJob.ActorsLocked(), LatestEventId = unmatchedScanJob.LatestEventId, End = end };
                     joinedIds = unmatchedScanJob.JoinedIdsLocked();
+                    record = record with { JoinedIds = joinedIds };
                 }
 
                 _records.Add(unmatchedScanJob.JobExternalId, record);
@@ -118,7 +119,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
                 foreach (var joinedId in joinedIds)
                 {
                     _jobIdByJobExternalId.TryRemove(KeyValuePair.Create(joinedId, unmatchedScanJob.Id));
-                    _records.Add(joinedId, record with { ScanJobExternalId = unmatchedScanJob.JobExternalId });
+                    _records.Add(joinedId, record with { ScanJobExternalId = unmatchedScanJob.JobExternalId, JoinedIds = null });
                 }
             }
         }

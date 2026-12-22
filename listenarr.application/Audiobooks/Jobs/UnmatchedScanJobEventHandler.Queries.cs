@@ -36,7 +36,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
         public JobHandlerResult Status(Guid jobExternalId)
         {
             if (queue.TryFindJob(jobExternalId, out var unmatchedScanJob) && unmatchedScanJob != null)
-                return JobHandlerResult.Ok(StatusOfJob(unmatchedScanJob));
+                return JobHandlerResult.Ok(StatusOfJob(unmatchedScanJob, jobExternalId));
             if (queue.TryFindRecord(jobExternalId, out var record) && record != null)
                 return JobHandlerResult.Ok(StatusOfRecord(jobExternalId, record));
             return JobNotFound();
@@ -51,10 +51,11 @@ namespace Listenarr.Application.Audiobooks.Jobs
                 return JobHandlerResult.Ok(new UnmatchedScanResultsResponse(
                     jobExternalId,
                     record.Actors ?? UnmatchedScanActors.None,
-                    record.LatestEventId,
+                    LatestEventOf(record),
                     record.Status,
                     [])
                 {
+                    ScanJobExternalId = record.ScanJobExternalId,
                     ReplacedBy = record.ReplacedBy,
                     ErrorReason = record.ErrorReason,
                 });
@@ -68,6 +69,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
                 snapshot.Status,
                 snapshot.Results ?? [])
             {
+                ScanJobExternalId = ScanAskedUnder(jobExternalId, snapshot),
                 Error = UnmatchedScanPublicError.FromInternal(snapshot.Error, snapshot.ErrorReason),
                 ErrorReason = FailureReasonOf(snapshot),
                 EnqueuedAt = snapshot.EnqueuedAt,
@@ -117,11 +119,14 @@ namespace Listenarr.Application.Audiobooks.Jobs
                 StatusOfJob(lastUnmatchedScanJob)));
         }
 
-        private UnmatchedScanStatusResponse StatusOfJob(UnmatchedScanJob unmatchedScanJob)
+        // askedId is the id the page asked about: a joined id stands for the scan, and is answered as itself
+        private UnmatchedScanStatusResponse StatusOfJob(UnmatchedScanJob unmatchedScanJob, Guid? askedId = null)
         {
             var snapshot = unmatchedScanJob.Snapshot();
-            return new UnmatchedScanStatusResponse(snapshot.JobExternalId, snapshot.Actors, snapshot.LatestEventId, snapshot.Status)
+            var answeredId = askedId ?? snapshot.JobExternalId;
+            return new UnmatchedScanStatusResponse(answeredId, snapshot.Actors, snapshot.LatestEventId, snapshot.Status)
             {
+                ScanJobExternalId = ScanAskedUnder(answeredId, snapshot),
                 ExpiresAt = snapshot.ExpiresAt,
                 // Only while it waits behind another active job
                 BlockedBy = UnmatchedScanBlockerResponse.From(queue.FindBlocker(unmatchedScanJob, snapshot.Status)),
@@ -129,9 +134,20 @@ namespace Listenarr.Application.Audiobooks.Jobs
             };
         }
 
-        private static UnmatchedScanStatusResponse StatusOfRecord(Guid jobExternalId, UnmatchedScanJobRecord record) =>
-            new(jobExternalId, record.Actors ?? UnmatchedScanActors.None, record.LatestEventId, record.Status)
+        // The scan a joined id led to, named only when the id asked is not the scan's own
+        private static Guid? ScanAskedUnder(Guid askedId, UnmatchedScanJobSnapshot snapshot) =>
+            askedId == snapshot.JobExternalId ? null : snapshot.JobExternalId;
+
+        // The record of a joined id follows the scan while the scan is still held (its drop moves the record itself)
+        private JobEventId? LatestEventOf(UnmatchedScanJobRecord record) =>
+            record.ScanJobExternalId is { } scanId && queue.TryFindJob(scanId, out var scan) && scan != null
+                ? scan.Snapshot().LatestEventId ?? record.LatestEventId
+                : record.LatestEventId;
+
+        private UnmatchedScanStatusResponse StatusOfRecord(Guid jobExternalId, UnmatchedScanJobRecord record) =>
+            new(jobExternalId, record.Actors ?? UnmatchedScanActors.None, LatestEventOf(record), record.Status)
             {
+                ScanJobExternalId = record.ScanJobExternalId,
                 ReplacedBy = record.ReplacedBy,
                 ErrorReason = record.ErrorReason,
                 Ended = record.End,

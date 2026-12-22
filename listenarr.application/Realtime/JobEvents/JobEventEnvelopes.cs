@@ -22,14 +22,33 @@ namespace Listenarr.Application.Realtime.JobEvents
 {
     // POST /api/v1/job-events/commands: the browser's ids, the job type, the command and its payload. Resend is
     // false on the first send of a command and true when the tab's service sends it again after no answer: it
-    // lets the server tell a lost first send from a lost answer. Left out, it is a first send
+    // lets the server tell a lost first send from a lost answer. Left out, it is a first send; an explicit null is
+    // a wrong value (see ResendGiven)
     public sealed record JobCommandEnvelope(
         [property: JsonPropertyName("browserId")] string? BrowserId,
         [property: JsonPropertyName("sessionId")] string? SessionId,
         [property: JsonPropertyName("jobType")] string? JobType,
         [property: JsonPropertyName("command")] string? Command,
-        [property: JsonPropertyName("payload")] JsonElement? Payload,
-        [property: JsonPropertyName("resend")] bool Resend = false);
+        [property: JsonPropertyName("payload")] JsonElement? Payload)
+    {
+        private bool? _resend;
+
+        [JsonPropertyName("resend")]
+        public bool? Resend
+        {
+            get => _resend;
+            init
+            {
+                _resend = value;
+                ResendGiven = true;
+            }
+        }
+
+        // The deserializer calls the setter only for a field the body has, so a null Resend that was given (a wrong
+        // value) is told from one left out (a first send)
+        [JsonIgnore]
+        public bool ResendGiven { get; private init; }
+    }
 
     // POST /api/v1/job-events/queries: queries carry neither id
     public sealed record JobQueryEnvelope(

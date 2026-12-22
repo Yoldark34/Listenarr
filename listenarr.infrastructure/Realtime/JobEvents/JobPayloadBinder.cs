@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -35,6 +36,13 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
             // A null for a field that can't be null is a wrong payload, not a null reference later
             RespectNullableAnnotations = true,
         };
+
+        // The fields of a request type never change: reflected once per type, not on every request
+        private static readonly ConcurrentDictionary<Type, List<Field>> FieldsByType = new();
+
+        // Called when a handler is registered: a request type without a public constructor can't be bound, and is
+        // found at startup rather than by the first request that asks for it
+        public static void EnsureBindable(Type requestType) => FieldsOf(requestType);
 
         public static bool TryBind(
             Type requestType,
@@ -87,12 +95,16 @@ namespace Listenarr.Infrastructure.Realtime.JobEvents
 
         // The fields a request has: its constructor's parameters (required unless they have a default or accept
         // null) and its settable properties (never required)
-        private static List<Field> FieldsOf(Type requestType)
+        private static List<Field> FieldsOf(Type requestType) =>
+            FieldsByType.GetOrAdd(requestType, ReflectFieldsOf);
+
+        private static List<Field> ReflectFieldsOf(Type requestType)
         {
             var nullability = new NullabilityInfoContext();
             var constructor = requestType.GetConstructors()
                 .OrderByDescending(candidate => candidate.GetParameters().Length)
-                .First();
+                .FirstOrDefault()
+                ?? throw new InvalidOperationException($"The request type {requestType.Name} has no public constructor.");
             var fields = new List<Field>();
             foreach (var parameter in constructor.GetParameters())
             {
