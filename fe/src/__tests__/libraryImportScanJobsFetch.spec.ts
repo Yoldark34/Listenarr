@@ -26,7 +26,7 @@ describe('the scans of a tab, fetched from scratch', () => {
     t.jobs.applyEvent(queued(0, {}, { jobExternalId: 'gone' }))
     t.answers.query.set('list', () => listAnswer([listed('scan-a')]))
 
-    const answer = await t.jobs.resync()
+    const answer = await t.jobs.resync(() => true)
 
     expect(answer).toEqual({
       latestEventId: `${BOOT}-9`,
@@ -46,7 +46,7 @@ describe('the scans of a tab, fetched from scratch', () => {
   it('does not apply an event the list already holds, and applies a newer one', async () => {
     const t = setUp()
     t.answers.query.set('list', () => listAnswer([listed('scan-a', { status: 'Processing' })]))
-    await t.jobs.resync()
+    await t.jobs.resync(() => true)
 
     t.jobs.applyEvent(event(3, { status: 'Failed', error: 'x' }))
     expect(t.jobs.jobOf('scan-a')!.status).toBe('running')
@@ -60,13 +60,13 @@ describe('the scans of a tab, fetched from scratch', () => {
   it('tells the end of a scan it knew as a change, not as one found at open', async () => {
     const t = setUp()
     t.answers.query.set('list', () => listAnswer([listed('scan-a', { status: 'Processing' })]))
-    await t.jobs.resync()
+    await t.jobs.resync(() => true)
     t.changes.length = 0
     t.answers.query.set('list', () =>
       listAnswer([listed('scan-a'), listed('scan-new', { status: 'Completed' })]),
     )
 
-    await t.jobs.resync()
+    await t.jobs.resync(() => true)
 
     const end = t.changes.find(({ job }) => job.jobExternalId === 'scan-a')
     expect(end).toMatchObject({
@@ -79,10 +79,10 @@ describe('the scans of a tab, fetched from scratch', () => {
   it('keeps the cancel this tab has on its way over a resync', async () => {
     const t = setUp()
     t.answers.query.set('list', () => listAnswer([listed('scan-a', { status: 'Processing' })]))
-    await t.jobs.resync()
+    await t.jobs.resync(() => true)
     t.jobs.jobOf('scan-a')!.canceling = true
 
-    await t.jobs.resync()
+    await t.jobs.resync(() => true)
 
     expect(t.jobs.jobOf('scan-a')!.canceling).toBe(true)
   })
@@ -93,13 +93,13 @@ describe('the scans of a tab, fetched from scratch', () => {
     first.jobs.applyEvent(event(1, { status: 'Completed', count: 3 }))
     first.answers.query.set('list', () => listAnswer([]))
 
-    await first.jobs.resync()
+    await first.jobs.resync(() => true)
     expect(first.jobs.jobs.map((job) => job.jobExternalId)).toEqual(['scan-a'])
 
     // The same tab, reloaded: its session storage is still there
     const reloaded = setUp()
     reloaded.answers.query.set('list', () => listAnswer([]))
-    await reloaded.jobs.resync()
+    await reloaded.jobs.resync(() => true)
     // The server dropped it (a restart, an expiry): its results are gone, and the history says so
     expect(reloaded.jobs.jobOf('scan-a')).toMatchObject({ status: 'expired', itemCount: 3 })
   })
@@ -120,7 +120,7 @@ describe('the scans of a tab, fetched from scratch', () => {
     )
     first.answers.query.set('list', () => listAnswer([]))
 
-    await first.jobs.resync()
+    await first.jobs.resync(() => true)
 
     expect(first.jobs.jobOf('failed-one')!.status).toBe('failed')
     expect(first.jobs.jobOf('canceled-one')!.status).toBe('canceled')
@@ -143,7 +143,7 @@ describe('the scans of a tab, fetched from scratch', () => {
     }
     t.answers.query.set('list', () => listAnswer([]))
 
-    await t.jobs.resync()
+    await t.jobs.resync(() => true)
 
     expect(t.jobs.jobs.map((job) => job.jobExternalId)).toEqual(
       Array.from({ length: 10 }, (_, index) => `ended-${11 - index}`),
@@ -155,7 +155,7 @@ describe('the scans of a tab, fetched from scratch', () => {
     t.jobs.applyEvent(queued(0))
     t.answers.query.set('list', () => listAnswer([]))
 
-    await t.jobs.resync()
+    await t.jobs.resync(() => true)
 
     // It was running when the tab saw it, and the server no longer has it: nothing to show
     expect(t.jobs.jobs).toHaveLength(0)

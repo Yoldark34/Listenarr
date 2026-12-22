@@ -26,6 +26,9 @@ const music: FolderRef = { id: 3, name: 'Music', path: '/music' }
 const musicQueued = (count = 0) =>
   queued(count, { rootFolderPath: '/music' }, { jobExternalId: 'scan-m' })
 
+const musicEvent = (count: number, payload: Record<string, unknown>) =>
+  event(count, { rootFolderPath: '/music', ...payload }, { jobExternalId: 'scan-m' })
+
 describe('the scans of a tab, with folders added elsewhere', () => {
   beforeEach(() => sessionStorage.clear())
 
@@ -53,6 +56,44 @@ describe('the scans of a tab, with folders added elsewhere', () => {
       expect(t.jobs.jobOf('scan-m')).toBeUndefined()
       expect(t.queries).toHaveLength(0)
       expect(t.resyncRequests).toHaveLength(0)
+    })
+
+    it('learns a scan of a removed folder once per resync, not at every event of it', async () => {
+      const t = setUp()
+
+      t.jobs.applyEvent(musicQueued(0))
+      await vi.waitFor(() => expect(t.reloads.count).toBe(1))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      t.jobs.applyEvent(musicEvent(1, { status: 'Processing' }))
+      t.jobs.applyEvent(musicEvent(2, { status: 'Completed' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(t.reloads.count).toBe(1)
+    })
+
+    // The later events of a scan carry no folder: it is the list that does not hold the scan then
+    it('asks the list once, not at every event of the scan, when the folder is not in them', async () => {
+      const t = setUp()
+      t.answers.query.set('list', () => listAnswer([]))
+
+      t.jobs.applyEvent(event(1, { status: 'Processing' }, { jobExternalId: 'scan-m' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      t.jobs.applyEvent(event(2, { status: 'Completed' }, { jobExternalId: 'scan-m' }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(t.queries.map((query) => query.query)).toEqual(['list'])
+    })
+
+    it('learns it again after a resync: the folder may be back', async () => {
+      const t = setUp()
+      t.answers.query.set('list', () => listAnswer([]))
+      t.jobs.applyEvent(musicQueued(0))
+      await vi.waitFor(() => expect(t.reloads.count).toBe(1))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      await t.jobs.resync(() => true)
+      t.jobs.applyEvent(musicEvent(1, { status: 'Processing' }))
+      await vi.waitFor(() => expect(t.reloads.count).toBe(2))
     })
 
     it('asks for a resync when the folders cannot be reloaded', async () => {
@@ -146,7 +187,7 @@ describe('the scans of a tab, with folders added elsewhere', () => {
         listAnswer([listed('scan-m', { rootFolderPath: '/music' }), listed('scan-a')]),
       )
 
-      await t.jobs.resync()
+      await t.jobs.resync(() => true)
 
       expect(t.jobs.jobs.map((job) => [job.jobExternalId, job.rootFolderId]).sort()).toEqual([
         ['scan-a', 1],
@@ -164,7 +205,7 @@ describe('the scans of a tab, with folders added elsewhere', () => {
         listAnswer([listed('scan-m', { rootFolderPath: '/music' })]),
       )
 
-      await expect(t.jobs.resync()).rejects.toThrow('folders down')
+      await expect(t.jobs.resync(() => true)).rejects.toThrow('folders down')
 
       expect(t.jobs.jobs.map((job) => job.jobExternalId)).toEqual(['scan-a'])
     })
@@ -175,7 +216,7 @@ describe('the scans of a tab, with folders added elsewhere', () => {
         listAnswer([listed('scan-m', { rootFolderPath: '/music' }), listed('scan-a')]),
       )
 
-      await expect(t.jobs.resync()).resolves.toBeDefined()
+      await expect(t.jobs.resync(() => true)).resolves.toBeDefined()
 
       expect(t.jobs.jobs.map((job) => job.jobExternalId)).toEqual(['scan-a'])
       expect(t.reloads.count).toBe(1)
@@ -185,7 +226,7 @@ describe('the scans of a tab, with folders added elsewhere', () => {
       const t = setUp()
       t.answers.query.set('list', () => listAnswer([listed('scan-a')]))
 
-      await t.jobs.resync()
+      await t.jobs.resync(() => true)
 
       expect(t.reloads.count).toBe(0)
     })
@@ -196,7 +237,7 @@ describe('the scans of a tab, with folders added elsewhere', () => {
       t.answers.query.set('list', () =>
         listAnswer([listed('scan-a', { status, eventId: `${BOOT}-1` })], `${BOOT}-1`),
       )
-      await t.jobs.resync()
+      await t.jobs.resync(() => true)
     }
     const answerOf = (extra: Record<string, unknown>) => ({
       jobExternalId: 'scan-a',

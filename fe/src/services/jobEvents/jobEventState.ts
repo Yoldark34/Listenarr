@@ -19,7 +19,6 @@ import type {
   JobEventEnvelope,
   JobEventId,
   JobEventTransport,
-  JobLocalEvent,
   JobEventSource,
   JobTypeHandler,
 } from '@/services/jobEvents/jobEventTypes'
@@ -79,7 +78,6 @@ export interface ServiceContext {
   epoch: () => number
   ask: <T>(jobType: string, query: string, payload: unknown) => Promise<T>
   sleep: (ms: number) => Promise<void>
-  tell: (event: JobLocalEvent) => void
   // The event table, for one event of a type that is free to take it
   process: (state: TypeState, event: JobEventEnvelope) => void
   // Plays events in id order, from a catch-up or a resync; false when a gap is left

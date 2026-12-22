@@ -69,4 +69,17 @@ describe('api: the job event calls carry the antiforgery token', () => {
     )
     expect(tokenFetches).toHaveLength(1)
   })
+
+  it('gives its signal to the fetch, so a request left unanswered can be given up', async () => {
+    vi.resetModules()
+    const { apiService } = await vi.importActual<typeof import('@/services/api')>('@/services/api')
+    const controller = new AbortController()
+
+    await apiService.postJson('/job-events/queries', { query: 'list' }, controller.signal)
+
+    const [, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([input]) => !String(input).endsWith('/antiforgery/token'),
+    )!
+    expect((init as RequestInit).signal).toBe(controller.signal)
+  })
 })

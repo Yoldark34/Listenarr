@@ -42,6 +42,35 @@ describe('job events: starting and stopping the service', () => {
     expect(t.applied).toHaveLength(0)
   })
 
+  it('tells its types to forget what they hold when it stops', async () => {
+    const t = setUpService()
+    await t.startSyncedAt(4)
+
+    t.service.stop()
+
+    expect(t.handler.onStop).toHaveBeenCalledOnce()
+  })
+
+  it('tells a resync whether a stop overtook it, so the stores write nothing for it', async () => {
+    const t = setUpService()
+    let isCurrent: () => boolean = () => false
+    let release: () => void = () => undefined
+    t.setResync(async (current) => {
+      isCurrent = current
+      await new Promise<void>((resolve) => (release = resolve))
+      return { latestEventId: null, bootTimestamp: BOOT, eventReplayLimit: 300 }
+    })
+    t.service.start()
+    await t.settle()
+    expect(isCurrent()).toBe(true)
+
+    t.service.stop()
+    release()
+    await t.settle()
+
+    expect(isCurrent()).toBe(false)
+  })
+
   it('fetches everything again when it is started after a stop: what happened meanwhile is not known', async () => {
     const t = setUpService()
     await t.startSyncedAt(4)

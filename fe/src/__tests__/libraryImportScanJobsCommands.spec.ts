@@ -249,6 +249,56 @@ describe('the commands of a tab', () => {
         })
       })
 
+      it('shows the end of a scan the tab already saw end once, unchanged', async () => {
+        const t = setUp()
+        t.jobs.applyEvent(
+          queued(
+            3,
+            { status: 'Completed', count: 4 },
+            { jobExternalId: 'their-scan', origin: other },
+          ),
+        )
+        const known = { ...t.jobs.jobOf('their-scan')! }
+        t.changes.length = 0
+        t.answers.command.set('start', ended('Canceled'))
+
+        const answer = await t.jobs.start(1)
+
+        expect(answer).toMatchObject({ outcome: 'ended', job: { jobExternalId: 'their-scan' } })
+        expect(t.jobs.jobOf('their-scan')).toEqual(known)
+        expect(t.changes).toHaveLength(0)
+      })
+
+      it('builds the scan it did not know as an event ending it would: the end is news, with no results count', async () => {
+        const t = setUp()
+        t.answers.command.set('start', ended('Completed'))
+
+        await t.jobs.start(1)
+
+        expect(t.jobs.jobOf('their-scan')).toMatchObject({
+          status: 'done',
+          itemCount: null,
+          eventId: null,
+          lastChangeOwn: false,
+          foundAtOpen: false,
+          blockedBy: null,
+        })
+        expect(t.jobs.jobOf('their-scan')!.finishedAt).toBe('2026-12-14T10:30:00.000Z')
+      })
+
+      it.each([['Bogus'], [undefined], ['Processing']])(
+        'is a refusal when the status of the end is %s',
+        async (status) => {
+          const t = setUp()
+          t.answers.command.set('start', () => {
+            throw refusal(409, 'job_ended', { jobExternalId: 'new-job-1', status })
+          })
+
+          await expect(t.jobs.start(1)).rejects.toBeInstanceOf(ScanStartRefused)
+          expect(t.jobs.jobs).toHaveLength(0)
+        },
+      )
+
       it('stays a refusal when the server gives no end to show', async () => {
         const t = setUp()
         t.answers.command.set('start', () => {
@@ -258,6 +308,14 @@ describe('the commands of a tab', () => {
         await expect(t.jobs.start(1)).rejects.toMatchObject({ code: 'job_ended' })
         expect(t.jobs.jobs).toHaveLength(0)
       })
+    })
+
+    it('says plainly that the answer names no scan, and makes none', async () => {
+      const t = setUp()
+      t.answers.command.set('start', () => ({ outcome: 'started' }))
+
+      await expect(t.jobs.start(1)).rejects.toThrow(/names no scan/)
+      expect(t.jobs.jobs).toHaveLength(0)
     })
 
     it('does not ask the server for a folder the page does not have', async () => {

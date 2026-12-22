@@ -101,52 +101,45 @@ describe('job events: commands and queries', () => {
     expect(t.sentCommands).toHaveLength(1)
   })
 
-  it('gives up after the resend delays and tells the stores the request failed', async () => {
+  it('gives up after the resend delays and gives the last failure', async () => {
     const t = setUpService()
     t.answerCommand('start', () => {
       throw new JobEventRequestError('server error', 503)
     })
 
     const failure = t.service.command(TYPE, 'start', START).catch((error: unknown) => error)
-    await vi.advanceTimersByTimeAsync(
-      REQUEST_RESEND_DELAYS_MS.reduce((sum, delay) => sum + delay, 0),
-    )
+    await vi.advanceTimersByTimeAsync(ALL_RESEND_DELAYS_MS)
 
     expect(await failure).toMatchObject({ status: 503 })
     expect(t.sentCommands).toHaveLength(REQUEST_RESEND_DELAYS_MS.length + 1)
-    expect(t.localEvents).toContainEqual(
-      expect.objectContaining({ kind: 'RequestFailed', jobType: TYPE, request: 'start' }),
-    )
   })
 
-  it('tells the stores the connection was lost when a request gets no answer, and that it is back after one does', async () => {
+  it.each([408, 429])('sends a command again when the server answers %s', async (status) => {
     const t = setUpService()
-    let up = false
+    let tries = 0
     t.answerCommand('cancel', () => {
-      if (!up) throw new JobEventRequestError('down', null)
+      if (++tries < 2) throw new JobEventRequestError('later', status)
       return { status: 'Canceled' }
     })
 
     const answered = t.service.command(TYPE, 'cancel', { jobExternalId: 'scan-a' })
-    await vi.advanceTimersByTimeAsync(REQUEST_RESEND_DELAYS_MS[0]! - 1)
-    expect(t.localEvents).toEqual([{ kind: 'ConnectionLost' }])
-    up = true
     await vi.advanceTimersByTimeAsync(REQUEST_RESEND_DELAYS_MS[0]!)
-    await answered
 
-    expect(t.localEvents).toEqual([{ kind: 'ConnectionLost' }, { kind: 'ConnectionRestored' }])
+    await expect(answered).resolves.toEqual({ status: 'Canceled' })
+    expect(t.sentCommands).toHaveLength(2)
   })
 
-  it('tells the stores about the connection from the event source too, once for each change', async () => {
+  it('logs the refusal it gives as final, with the request it refused', async () => {
     const t = setUpService()
-    await t.startSyncedAt(1)
-    t.answerQuery('replay', () => ({ events: [] }))
+    t.answerCommand('start', () => {
+      throw new JobEventRequestError('conflict', 409, { code: 'job_id_conflict' })
+    })
 
-    t.source.disconnect()
-    t.source.disconnect()
-    t.source.connect()
-    await t.settle()
+    await t.service.command(TYPE, 'start', START).catch(() => undefined)
 
-    expect(t.localEvents).toEqual([{ kind: 'ConnectionLost' }, { kind: 'ConnectionRestored' }])
+    expect(t.log.debug).toHaveBeenCalledWith(
+      expect.stringContaining('start'),
+      expect.objectContaining({ status: 409, code: 'job_id_conflict' }),
+    )
   })
 })

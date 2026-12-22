@@ -67,6 +67,9 @@ export const useScanJobsStore = defineStore('scanJobs', () => {
       loadingFolders = null
     })
     await loadingFolders
+    // A load another page made after ours supersedes it, and the store keeps the outcome of the one before
+    // until that one ends: it is loaded again, so the outcome read is of a load that was not overtaken
+    while (rootFolders.loading) await rootFolders.load()
     if (rootFolders.loadFailed) throw new Error('The root folders could not be loaded')
   }
   async function ensureFolders() {
@@ -87,10 +90,13 @@ export const useScanJobsStore = defineStore('scanJobs', () => {
 
   service.registerType(JOB_TYPE, {
     applyEvent: scanJobs.applyEvent,
-    resync: async () => {
+    onStop: scanJobs.reset,
+    resync: async (isCurrent) => {
       try {
         await ensureFolders()
-        const answer = await scanJobs.resync()
+        const answer = await scanJobs.resync(isCurrent)
+        // A sign-out overtook the fetch: nothing was written, nobody is told
+        if (!isCurrent()) return answer
         // The scans are as the server has them: what shows its results asks about them too
         const first = !fetchedOnce
         fetchedOnce = true

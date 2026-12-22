@@ -86,8 +86,7 @@ export function setUpService() {
   }
 
   const applied: JobEventEnvelope[] = []
-  const localEvents: unknown[] = []
-  let resyncAnswer: () => Promise<ResyncAnswer> = async () => ({
+  let resyncAnswer: (isCurrent: () => boolean) => Promise<ResyncAnswer> = async () => ({
     latestEventId: null,
     bootTimestamp: BOOT,
     eventReplayLimit: 300,
@@ -96,10 +95,8 @@ export function setUpService() {
     applyEvent: vi.fn((event: JobEventEnvelope) => {
       applied.push(event)
     }),
-    resync: vi.fn(() => resyncAnswer()),
-    onLocalEvent: vi.fn((event: unknown) => {
-      localEvents.push(event)
-    }),
+    resync: vi.fn((isCurrent: () => boolean) => resyncAnswer(isCurrent)),
+    onStop: vi.fn(),
   } satisfies JobTypeHandler
 
   // The server answers the latest as a fresh boot with no event, unless a test says otherwise
@@ -126,13 +123,12 @@ export function setUpService() {
     source,
     handler,
     applied,
-    localEvents,
     log,
     sentQueries,
     sentCommands,
     answerQuery: (name: string, answer: Answer) => queries.set(name, answer),
     answerCommand: (name: string, answer: Answer) => commands.set(name, answer),
-    setResync: (next: () => Promise<ResyncAnswer>) => {
+    setResync: (next: (isCurrent: () => boolean) => Promise<ResyncAnswer>) => {
       resyncAnswer = next
     },
     setVisible: (next: boolean) => {

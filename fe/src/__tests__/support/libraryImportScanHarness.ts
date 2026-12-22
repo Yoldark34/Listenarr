@@ -315,7 +315,7 @@ export async function newStore() {
 
 // The scans the server lists, fetched as the tab does at its start and after a reconnection or restart
 export async function reconnect() {
-  await server.handler!.resync()
+  await server.handler!.resync(() => true)
 }
 
 // What the server answers about a scan's results (and its end): the page reads the results when the scan

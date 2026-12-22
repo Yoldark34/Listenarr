@@ -138,7 +138,7 @@ describe('one scan, one entry', () => {
       }),
     })
 
-    await jobs.resync()
+    await jobs.resync(() => true)
     await jobs.start(1)
 
     expect(jobs.jobs).toHaveLength(1)

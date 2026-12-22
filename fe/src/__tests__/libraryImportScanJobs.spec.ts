@@ -124,7 +124,7 @@ describe('the scans of a tab, from the server events', () => {
           bootTimestamp: BOOT,
           eventReplayLimit: 300,
         }))
-        await t.jobs.resync()
+        await t.jobs.resync(() => true)
 
         t.jobs.applyEvent(replaceEvent())
 
@@ -406,7 +406,7 @@ describe('the scans of a tab, from the server events', () => {
       bootTimestamp: BOOT,
       eventReplayLimit: 300,
     }))
-    await t.jobs.resync()
+    await t.jobs.resync(() => true)
     expect(t.jobs.jobOf('scan-a')!.foundAtOpen).toBe(true)
 
     t.jobs.applyEvent(event(5, { status: 'Completed', count: 1 }))

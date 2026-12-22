@@ -19,16 +19,20 @@ import {
   STATUS_OF_SERVER,
   applyEventToScanJob,
   blockerOf,
-  isObject,
   noteWaitedBehind,
   originsOf,
   scanJobOfEvent,
   scanJobOfListed,
   textOf,
 } from '@/stores/libraryImportScanJobParsing'
-import { isOwnChange } from '@/utils/libraryImportScanJobActors'
+import {
+  START_REFUSAL_CODES,
+  endOfStartRefused,
+  showEndOfStart,
+} from '@/stores/libraryImportScanStart'
 import {
   SEEN_ENDED_STORAGE_KEY,
+  forgetSeenEndedScans,
   readSeenEndedScans,
   rememberSeenEndedScan,
 } from '@/stores/libraryImportScanSeenEnded'
@@ -42,7 +46,7 @@ import type {
 } from '@/services/jobEvents/jobEventTypes'
 
 // The Library Import scans of this tab, as the server's events and answers tell them. Nothing here is
-// shared with another tab or kept as the scans' truth in the browser: every tab reads the same server
+// shared with another tab or kept as the scans' truth in the browser: every tab reads the same server.
 
 export type ScanJobStatus =
   | 'queued'
@@ -180,9 +184,15 @@ export function createScanJobs(deps: ScanJobsDeps) {
   // The events of a scan the tab is learning, by scan: those that come while it asks are applied after,
   // in order, and ask nothing again
   const learning = new Map<string, JobEventEnvelope[]>()
+  // Moves at every reset: a scan being learnt across one is not made
+  let signedInSince = 0
+  // The scans learnt not to be the tab's (their folder was removed, the server's list does not hold them):
+  // their later events are dropped, until the next resync, which may find the folder back
+  const notTheTabs = new Set<string>()
 
   function learnAbout(event: JobEventEnvelope) {
     const id = event.jobExternalId!
+    if (notTheTabs.has(id)) return
     const waiting = learning.get(id)
     if (waiting) {
       waiting.push(event)
@@ -210,10 +220,12 @@ export function createScanJobs(deps: ScanJobsDeps) {
   // those newer than the list
   async function learn(id: string) {
     const first = learning.get(id)![0]!
+    const learningSince = signedInSince
     if (isUnknownFolder(first)) {
       await deps.reloadFolders()
       if (isUnknownFolder(first)) {
         learning.delete(id)
+        notTheTabs.add(id)
         return
       }
     }
@@ -222,6 +234,8 @@ export function createScanJobs(deps: ScanJobsDeps) {
       return
     }
     const answer = (await deps.query('list', {})) as { jobs?: Array<Record<string, unknown>> }
+    // The user signed out while it was asked: the answer is not the next user's
+    if (learningSince !== signedInSince) return
     for (const listed of answer.jobs ?? []) {
       const job = jobOfListed(listed)
       if (!job || state.byId[job.jobExternalId]) continue
@@ -231,18 +245,26 @@ export function createScanJobs(deps: ScanJobsDeps) {
     }
     // Applied only when the list had the scan: it would ask the list again for ever otherwise
     if (state.byId[id]) applyLearnt(id)
-    else learning.delete(id)
+    else {
+      learning.delete(id)
+      notTheTabs.add(id)
+    }
   }
 
   // The whole state again, as a new browser asks for it: the server's list, plus the scans this tab saw
   // end that the server no longer holds. What only this tab knows (its cancel on its way) is kept
-  async function resync(): Promise<ResyncAnswer> {
+  async function resync(isCurrent: () => boolean): Promise<ResyncAnswer> {
     const answer = (await deps.query('list', {})) as {
       jobs?: Array<Record<string, unknown>>
       latestEventId: string | null
       bootTimestamp: number
       eventReplayLimit: number
     }
+    const reported = () => ({
+      latestEventId: answer.latestEventId,
+      bootTimestamp: answer.bootTimestamp,
+      eventReplayLimit: answer.eventReplayLimit,
+    })
     // A scan of a folder this tab lacks (another browser added it): the folders are loaded again, once. A
     // failure to load them fails the resync, which is then tried again. A folder still unknown after it
     // was removed: its scans are not the tab's
@@ -251,6 +273,8 @@ export function createScanJobs(deps: ScanJobsDeps) {
       return !!rootFolderPath && !deps.folderOfPath(rootFolderPath)
     })
     if (hasUnknownFolder) await deps.reloadFolders()
+    // The user signed out while it was asked: the answer is not the next user's, nothing of it is written
+    if (!isCurrent()) return reported()
     const fresh: Record<string, ScanJob> = {}
     for (const seen of readSeenEnded()) fresh[seen.jobExternalId] = seen
     for (const listedJob of answer.jobs ?? []) {
@@ -272,12 +296,18 @@ export function createScanJobs(deps: ScanJobsDeps) {
     })
     for (const job of changed) job.foundAtOpen = false
     state.byId = fresh
+    notTheTabs.clear()
     for (const job of changed) announce(job, { ...before[job.jobExternalId]! }, null)
-    return {
-      latestEventId: answer.latestEventId,
-      bootTimestamp: answer.bootTimestamp,
-      eventReplayLimit: answer.eventReplayLimit,
-    }
+    return reported()
+  }
+
+  // The user signed out: the scans, the ones being learnt and what was kept of those seen ending go
+  function reset() {
+    state.byId = {}
+    learning.clear()
+    notTheTabs.clear()
+    signedInSince++
+    forgetSeenEndedScans(deps.storage)
   }
 
   // What a command's answer says of the scan: the actors and the state at the event it names. An event
@@ -337,59 +367,14 @@ export function createScanJobs(deps: ScanJobsDeps) {
     }
   }
 
-  // A start the server answers 409 job_ended (it was sent again, and the scan it led to is over): the
-  // answer's details say how it ended. Null when they say no end the page can show
-  function endOfStartRefused(error: unknown, jobExternalIdMade: string) {
-    const { body } = error as { body?: { details?: Record<string, unknown> } }
-    const details = isObject(body?.details) ? body.details : null
-    const status = STATUS_OF_SERVER[textOf(details?.status) ?? '']
-    if (!details || !status || status === 'queued' || status === 'running') return null
-    return {
-      status,
-      jobExternalId:
-        textOf(details.scanJobExternalId) ?? textOf(details.jobExternalId) ?? jobExternalIdMade,
-      replacedBy: textOf(details.replacedBy),
-      errorReason: textOf(details.errorReason),
-    }
+  const scansOfStart = {
+    byId: () => state.byId,
+    own: deps.own,
+    now: deps.now,
+    newRunningJob: (id: string, folder: FolderRef) => newRunningJob(id, folder, 'running', null),
+    rememberSeenEnded,
+    announce: (job: ScanJob, before: ScanJob | null) => announce(job, before, null),
   }
-
-  // The end of the scan a resent start led to, shown as an event that ends the scan would: the scan is
-  // made when the tab did not know it, then ends, so every store sees it end
-  function showEndOfStart(
-    folder: FolderRef,
-    jobExternalIdMade: string,
-    end: NonNullable<ReturnType<typeof endOfStartRefused>>,
-  ) {
-    let job = state.byId[end.jobExternalId]
-    if (!job) {
-      state.byId[end.jobExternalId] = newRunningJob(end.jobExternalId, folder, 'running', null)
-      job = state.byId[end.jobExternalId]!
-    }
-    const before = { ...job }
-    // The start was this tab's: the scan is its own, or the one it joined (that the answer lost)
-    const me = deps.own()
-    if (end.jobExternalId === jobExternalIdMade) job.origin = job.origin ?? me
-    else if (!job.joinedBy.some((who) => isOwnChange(who, me))) job.joinedBy = [...job.joinedBy, me]
-    job.status = end.status
-    job.finishedAt = new Date(deps.now()).toISOString()
-    job.canceling = false
-    job.blockedBy = null
-    job.foundAtOpen = false
-    job.replacedBy = end.replacedBy
-    if (end.status === 'failed') job.errorReason = end.errorReason
-    job.lastChangeOwn = true
-    rememberSeenEnded(job)
-    announce(job, before, null)
-    return { outcome: 'ended', job }
-  }
-
-  // The refusals of a start the page can say in words, kept with the server's code
-  const START_REFUSAL_CODES = [
-    'root_folder_not_found',
-    'root_folder_scan_unavailable',
-    'job_id_conflict',
-    'job_ended',
-  ]
 
   // The page may make the scan's id itself, to show the scan while its start is on its way
   async function start(rootFolderId: number, jobExternalIdMade: string = deps.newJobId()) {
@@ -405,14 +390,16 @@ export function createScanJobs(deps: ScanJobsDeps) {
       const { code } = error as { code?: string }
       if (code === 'job_ended') {
         const end = endOfStartRefused(error, jobExternalIdMade)
-        if (end) return showEndOfStart(folder, jobExternalIdMade, end)
+        if (end) return showEndOfStart(scansOfStart, folder, jobExternalIdMade, end)
       }
       if (code && START_REFUSAL_CODES.includes(code))
         throw new ScanStartRefused(code, (error as Error).message)
       throw error
     }
     // The scan its start made, or the one of its folder that it joined: the answer names it
-    const jobExternalId = textOf(answer.jobExternalId)!
+    const jobExternalId = textOf(answer.jobExternalId)
+    if (!jobExternalId)
+      throw new Error('The server answered the start of a scan, and names no scan')
     const outcome = textOf(answer.outcome) ?? 'started'
     const blockedBy = blockerOf(answer.blockedBy)
     let job = state.byId[jobExternalId]
@@ -483,6 +470,7 @@ export function createScanJobs(deps: ScanJobsDeps) {
       return () => listeners.delete(listener)
     },
     resync,
+    reset,
     start,
     cancel,
     acknowledge,

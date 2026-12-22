@@ -30,6 +30,8 @@ export const HELD_EVENTS_LIMIT = 200
 export const KNOWN_EVENTS_LIMIT = 500
 // A request with no answer (the network, a 5xx) is sent again after these delays, then given up
 export const REQUEST_RESEND_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000]
+// A request the server leaves unanswered this long is given up, and sent again as no answer
+export const JOB_EVENT_REQUEST_TIMEOUT_MS = 10_000
 // A resync that fails is tried again after a delay that grows each time, up to a cap, a number of
 // times in a row; then the tab says it is out of sync
 export const RESYNC_FIRST_DELAY_MS = 2_000

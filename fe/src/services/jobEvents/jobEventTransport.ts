@@ -16,6 +16,8 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 import { apiService } from '@/services/api'
+import { NETWORK_ERROR_MESSAGE } from '@/services/httpStatus'
+import { JOB_EVENT_REQUEST_TIMEOUT_MS } from '@/services/jobEvents/jobEventConstants'
 import {
   JobEventRequestError,
   type JobCommandBody,
@@ -28,7 +30,7 @@ import {
 // (the server's error code), or no status when there was no answer
 
 interface JobEventApi {
-  postJson: (endpoint: string, body: unknown) => Promise<unknown>
+  postJson: (endpoint: string, body: unknown, signal?: AbortSignal) => Promise<unknown>
 }
 
 const COMMANDS_ENDPOINT = '/job-events/commands'
@@ -43,29 +45,39 @@ function bodyOf(thrown: { body?: unknown }): unknown {
   }
 }
 
+// What the api service throws when the fetch itself failed (the network, or the request aborted)
+function isNoAnswer(thrown: unknown): boolean {
+  if (thrown instanceof TypeError) return true
+  if (thrown instanceof DOMException && thrown.name === 'AbortError') return true
+  return thrown instanceof Error && thrown.message === NETWORK_ERROR_MESSAGE
+}
+
 export function toRequestError(thrown: unknown): JobEventRequestError {
   const message = thrown instanceof Error ? thrown.message : 'The request failed'
   const { status, body } = (thrown ?? {}) as { status?: unknown; body?: unknown }
   if (typeof status === 'number') return new JobEventRequestError(message, status, bodyOf({ body }))
-  // The fetch itself failed: the server could not be reached
-  return new JobEventRequestError(message, null)
+  if (isNoAnswer(thrown)) return new JobEventRequestError(message, null)
+  // An answer the page could not read (or a failure of its own): asking again gets the same
+  return new JobEventRequestError(message, null, undefined, true)
+}
+
+// One request, given up when the server leaves it unanswered past the timeout: the fetch then fails as it
+// does with no network
+async function post(api: JobEventApi, endpoint: string, body: unknown): Promise<unknown> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), JOB_EVENT_REQUEST_TIMEOUT_MS)
+  try {
+    return await api.postJson(endpoint, body, controller.signal)
+  } catch (thrown) {
+    throw toRequestError(thrown)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export function createHttpJobEventTransport(api: JobEventApi = apiService): JobEventTransport {
   return {
-    command: async (body: JobCommandBody) => {
-      try {
-        return await api.postJson(COMMANDS_ENDPOINT, body)
-      } catch (thrown) {
-        throw toRequestError(thrown)
-      }
-    },
-    query: async (body: JobQueryBody) => {
-      try {
-        return await api.postJson(QUERIES_ENDPOINT, body)
-      } catch (thrown) {
-        throw toRequestError(thrown)
-      }
-    },
+    command: (body: JobCommandBody) => post(api, COMMANDS_ENDPOINT, body),
+    query: (body: JobQueryBody) => post(api, QUERIES_ENDPOINT, body),
   }
 }

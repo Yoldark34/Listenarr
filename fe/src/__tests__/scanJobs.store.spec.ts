@@ -40,6 +40,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 const rootFolders = vi.hoisted(() => ({
   folders: [] as Array<{ id: number; name: string; path: string }>,
   loadFailed: false,
+  loading: false,
   load: vi.fn(),
 }))
 vi.mock('@/stores/rootFolders', () => ({ useRootFoldersStore: () => rootFolders }))
@@ -59,6 +60,7 @@ describe('the scan jobs of the app', () => {
     vi.clearAllMocks()
     rootFolders.folders = [{ id: 1, name: 'Incoming', path: '/incoming' }]
     rootFolders.loadFailed = false
+    rootFolders.loading = false
     rootFolders.load.mockImplementation(async () => undefined)
     auth.user.authenticated = true
   })
@@ -125,7 +127,7 @@ describe('the scan jobs of the app', () => {
     })
     const store = useScanJobsStore()
 
-    const answer = await registeredHandler().resync()
+    const answer = await registeredHandler().resync(() => true)
 
     expect(rootFolders.load).toHaveBeenCalledOnce()
     expect(service.query).toHaveBeenCalledWith('UnmatchedScan', 'list', {})
@@ -148,11 +150,77 @@ describe('the scan jobs of the app', () => {
     })
     const store = useScanJobsStore()
 
-    await expect(registeredHandler().resync()).rejects.toThrow('root folders')
+    await expect(registeredHandler().resync(() => true)).rejects.toThrow('root folders')
 
     expect(service.query).not.toHaveBeenCalled()
     expect(store.jobs).toHaveLength(0)
     expect(store.synced).toBe(true)
+  })
+
+  // A load another page makes supersedes ours: the store then keeps the old outcome until that load ends
+  // (a failure, here, that the newer load is about to mend)
+  it('does not fail the sync for a load that another page superseded', async () => {
+    rootFolders.folders = []
+    rootFolders.loadFailed = true
+    rootFolders.load
+      .mockImplementationOnce(async () => {
+        rootFolders.loading = true
+      })
+      .mockImplementationOnce(async () => {
+        rootFolders.folders = [{ id: 1, name: 'Incoming', path: '/incoming' }]
+        rootFolders.loadFailed = false
+        rootFolders.loading = false
+      })
+    service.query.mockResolvedValue({
+      jobs: [],
+      latestEventId: null,
+      bootTimestamp: BOOT,
+      eventReplayLimit: 300,
+    })
+    useScanJobsStore()
+
+    await expect(registeredHandler().resync(() => true)).resolves.toMatchObject({
+      bootTimestamp: BOOT,
+    })
+  })
+
+  it('forgets its scans when the service says it stopped (the user signed out)', () => {
+    const store = useScanJobsStore()
+    registeredHandler().applyEvent({
+      jobType: 'UnmatchedScan',
+      jobExternalId: 'scan-a',
+      eventId: `${BOOT}-0`,
+      triggeredBy: null,
+      origin: { browserId: 'browser-own', sessionId: 'tab-own' },
+      lastChangeBy: null,
+      payload: {
+        status: 'Queued',
+        rootFolderPath: '/incoming',
+        startedAt: '2026-12-14T10:00:00Z',
+        joinedBy: [],
+        acknowledgedBy: null,
+      },
+    })
+
+    registeredHandler().onStop?.()
+
+    expect(store.jobs).toHaveLength(0)
+  })
+
+  it('does not tell the pages the scans were fetched when a sign-out overtook the fetch', async () => {
+    service.query.mockResolvedValue({
+      jobs: [],
+      latestEventId: null,
+      bootTimestamp: BOOT,
+      eventReplayLimit: 300,
+    })
+    const store = useScanJobsStore()
+    const fetched = vi.fn()
+    store.onResynced(fetched)
+
+    await registeredHandler().resync(() => false)
+
+    expect(fetched).not.toHaveBeenCalled()
   })
 
   it('loads the root folders again for an event of a folder another browser added', async () => {
@@ -267,7 +335,7 @@ describe('the scan jobs of the app', () => {
     })
     useScanJobsStore()
 
-    await registeredHandler().resync()
+    await registeredHandler().resync(() => true)
 
     expect(rootFolders.load).not.toHaveBeenCalled()
   })
@@ -313,11 +381,11 @@ describe('the scan jobs of the app', () => {
       eventReplayLimit: 300,
     })
 
-    await registeredHandler().resync()
+    await registeredHandler().resync(() => true)
     expect(resynced).toHaveBeenCalledOnce()
 
     service.query.mockRejectedValueOnce(new Error('down'))
-    await expect(registeredHandler().resync()).rejects.toThrow('down')
+    await expect(registeredHandler().resync(() => true)).rejects.toThrow('down')
     expect(resynced).toHaveBeenCalledOnce()
   })
 
@@ -332,8 +400,8 @@ describe('the scan jobs of the app', () => {
       eventReplayLimit: 300,
     })
 
-    await registeredHandler().resync()
-    await registeredHandler().resync()
+    await registeredHandler().resync(() => true)
+    await registeredHandler().resync(() => true)
 
     expect(resynced.mock.calls).toEqual([[true], [false]])
   })
@@ -346,7 +414,7 @@ describe('the scan jobs of the app', () => {
     expect(synced).toBe(false)
 
     service.query.mockRejectedValueOnce(new Error('down'))
-    await expect(registeredHandler().resync()).rejects.toThrow('down')
+    await expect(registeredHandler().resync(() => true)).rejects.toThrow('down')
     await Promise.resolve()
 
     expect(synced).toBe(true)
@@ -360,7 +428,7 @@ describe('the scan jobs of the app', () => {
       bootTimestamp: BOOT,
       eventReplayLimit: 300,
     })
-    await registeredHandler().resync()
+    await registeredHandler().resync(() => true)
 
     await expect(store.whenSynced()).resolves.toBeUndefined()
   })

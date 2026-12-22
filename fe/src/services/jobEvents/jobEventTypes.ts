@@ -80,32 +80,31 @@ export const REPLAY_REFUSAL_CODES = [
   'invalid_ranges',
 ] as const
 
-// Told to every type's handler: nothing the server said, something that happened to the tab
-export type JobLocalEvent =
-  | { kind: 'RequestFailed'; jobType: string; request: string; error: JobEventRequestError }
-  | { kind: 'ConnectionLost' }
-  | { kind: 'ConnectionRestored' }
-
 // What a job type gives the service: how an event changes its stores, and how to fetch its whole state
 export interface JobTypeHandler {
   // Applies one event, in event id order. An error leaves the stores unsure: the type resyncs
   applyEvent: (event: JobEventEnvelope) => void
-  // Fetches the type's state from scratch and replaces it (the queries a new browser sends)
-  resync: () => Promise<ResyncAnswer>
-  onLocalEvent?: (event: JobLocalEvent) => void
+  // Fetches the type's state from scratch and replaces it (the queries a new browser sends). The service
+  // drops the answer of a fetch a stop overtook, and `isCurrent` tells it: a store checks it before it writes
+  resync: (isCurrent: () => boolean) => Promise<ResyncAnswer>
+  // The service stopped (the user signed out): what the type holds is the signed-in user's, and goes
+  onStop?: () => void
 }
 
-// A request the server refused (status, and the body's code), or one that got no answer (no status)
+// A request the server refused (status, and the body's code), one that got no answer (no status), or one
+// whose answer the page could not read (`unreadable`)
 export class JobEventRequestError extends Error {
   readonly status: number | null
   readonly code: string | null
   readonly body: unknown
+  readonly unreadable: boolean
 
-  constructor(message: string, status: number | null, body?: unknown) {
+  constructor(message: string, status: number | null, body?: unknown, unreadable = false) {
     super(message)
     this.name = 'JobEventRequestError'
     this.status = status
     this.body = body
+    this.unreadable = unreadable
     this.code =
       typeof body === 'object' &&
       body !== null &&
@@ -114,13 +113,22 @@ export class JobEventRequestError extends Error {
         : null
   }
 
-  // No answer, or the server failed: the same request may work later. A refusal (4xx) will not
+  // No answer, the server failed, or it asks to wait (timeout, too many requests): the same request may
+  // work later. A refusal (the other 4xx) will not, nor will an answer that is read the same way again
   get isRetryable(): boolean {
-    return this.status === null || this.status >= SERVER_ERROR_STATUS
+    if (this.unreadable) return false
+    return (
+      this.status === null ||
+      this.status >= SERVER_ERROR_STATUS ||
+      RETRYABLE_REFUSAL_STATUSES.includes(this.status)
+    )
   }
 }
 
 const SERVER_ERROR_STATUS = 500
+const REQUEST_TIMEOUT_STATUS = 408
+const TOO_MANY_REQUESTS_STATUS = 429
+const RETRYABLE_REFUSAL_STATUSES = [REQUEST_TIMEOUT_STATUS, TOO_MANY_REQUESTS_STATUS]
 
 // The two HTTP calls of the service, as the app (or a test) provides them
 export interface JobEventTransport {

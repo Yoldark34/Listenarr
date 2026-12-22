@@ -69,7 +69,7 @@ async function tryOnce(
   epoch: number,
 ): Promise<'done' | 'failed' | 'stopped'> {
   try {
-    const answer = await state.handler.resync()
+    const answer = await state.handler.resync(() => ctx.epoch() === epoch)
     if (ctx.epoch() !== epoch) return 'stopped'
     ctx.replayLimit.value = answer.eventReplayLimit
     state.last = lastOfAnswer(answer)

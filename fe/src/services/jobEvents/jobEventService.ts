@@ -31,7 +31,6 @@ import {
   JobEventRequestError,
   type JobEventEnvelope,
   type JobEventId,
-  type JobLocalEvent,
   type JobTypeHandler,
   type LatestAnswer,
 } from '@/services/jobEvents/jobEventTypes'
@@ -63,29 +62,11 @@ export function createJobEventService(deps: JobEventServiceDeps) {
   // Moves at every stop: what began before it must not write state after it
   let epoch = 0
   const unsubscribers: Array<() => void> = []
-  // The connection to the server, for the local events the stores hear
-  let connectionLost = false
 
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-  function tell(event: JobLocalEvent) {
-    for (const state of types.values()) state.handler.onLocalEvent?.(event)
-  }
-
-  function connectionAnswered() {
-    if (!connectionLost) return
-    connectionLost = false
-    tell({ kind: 'ConnectionRestored' })
-  }
-
-  function connectionDown() {
-    if (connectionLost) return
-    connectionLost = true
-    tell({ kind: 'ConnectionLost' })
-  }
-
-  // A request with no answer (the network, a 5xx) is sent again at the resend delays, then given up and
-  // told to the stores. A refusal is final. Commands are idempotent by their job, so resending is harmless
+  // A request with no answer (the network, a timeout, a 5xx, a 408 or 429) is sent again at the resend
+  // delays, then given up. A refusal is final. Commands are idempotent by their job, so resending is harmless
   async function withResend<T>(
     jobType: string,
     request: string,
@@ -93,21 +74,17 @@ export function createJobEventService(deps: JobEventServiceDeps) {
   ): Promise<T> {
     for (let sent = 0; ; sent++) {
       try {
-        const answer = await send(sent > 0)
-        connectionAnswered()
-        return answer
+        return await send(sent > 0)
       } catch (error) {
         if (!(error instanceof JobEventRequestError)) throw error
         if (!error.isRetryable) {
-          // A refusal is an answer: the server is there
-          connectionAnswered()
+          deps.log.debug(
+            `[jobEvents] ${jobType}: ${request} is final, not sent again: ${error.message}`,
+            { status: error.status, code: error.code },
+          )
           throw error
         }
-        if (error.status === null) connectionDown()
-        if (sent >= REQUEST_RESEND_DELAYS_MS.length) {
-          tell({ kind: 'RequestFailed', jobType, request, error })
-          throw error
-        }
+        if (sent >= REQUEST_RESEND_DELAYS_MS.length) throw error
         await sleep(REQUEST_RESEND_DELAYS_MS[sent]!)
       }
     }
@@ -288,7 +265,6 @@ export function createJobEventService(deps: JobEventServiceDeps) {
     epoch: () => epoch,
     ask,
     sleep,
-    tell,
     process,
     playInOrder,
     hold,
@@ -320,11 +296,9 @@ export function createJobEventService(deps: JobEventServiceDeps) {
     unsubscribers.push(
       deps.source.onEvent(receive),
       deps.source.onConnected(() => {
-        connectionAnswered()
         if ([...types.values()].some((state) => state.outOfSync)) resyncOutOfSyncTypes(context)
         else catchUpAll()
       }),
-      deps.source.onDisconnected(connectionDown),
       startPeriodicCheck(context),
       listenForTabShown(),
     )
@@ -356,6 +330,7 @@ export function createJobEventService(deps: JobEventServiceDeps) {
       state.resyncAgain = false
       state.resyncTimes = []
       state.outOfSync = false
+      state.handler.onStop?.()
     }
     status.outOfSync = false
     status.trying = null

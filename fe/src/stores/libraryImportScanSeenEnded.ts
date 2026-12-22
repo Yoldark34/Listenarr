@@ -22,12 +22,45 @@ import type { ScanJob } from '@/stores/libraryImportScanJobs'
 // history, though the server may no longer hold them
 export const SEEN_ENDED_STORAGE_KEY = 'listenarr.libraryImport.seenEndedScans'
 
+// The statuses of a scan that ended: a scan still queued or running is the server's to say
+const ENDED_STATUSES: readonly string[] = ['done', 'failed', 'canceled', 'replaced', 'expired']
+
+// What the storage holds is anyone's to write (another version of the page, the user): an entry is kept
+// only when it has what the history reads, and its lists are lists
+function isSavedScan(saved: unknown): saved is ScanJob {
+  const entry = saved as Partial<Record<keyof ScanJob, unknown>> | null
+  return (
+    typeof entry === 'object' &&
+    entry !== null &&
+    typeof entry.jobExternalId === 'string' &&
+    entry.jobExternalId !== '' &&
+    typeof entry.rootFolderId === 'number' &&
+    typeof entry.rootFolderPath === 'string' &&
+    typeof entry.status === 'string' &&
+    ENDED_STATUSES.includes(entry.status) &&
+    typeof entry.startedAt === 'string' &&
+    !Number.isNaN(Date.parse(entry.startedAt))
+  )
+}
+
 export function readSeenEndedScans(storage: Storage): ScanJob[] {
   try {
     const saved = JSON.parse(storage.getItem(SEEN_ENDED_STORAGE_KEY) ?? '[]')
-    return Array.isArray(saved) ? (saved as ScanJob[]) : []
+    if (!Array.isArray(saved)) return []
+    return saved
+      .filter(isSavedScan)
+      .map((scan) => (Array.isArray(scan.joinedBy) ? scan : { ...scan, joinedBy: [] }))
   } catch {
     return []
+  }
+}
+
+// The user signed out: what this tab saw of their scans is not for the next one
+export function forgetSeenEndedScans(storage: Storage) {
+  try {
+    storage.removeItem(SEEN_ENDED_STORAGE_KEY)
+  } catch {
+    /* non-fatal: the storage is unreachable, there is nothing more to forget */
   }
 }
 

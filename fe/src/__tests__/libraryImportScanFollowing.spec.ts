@@ -175,7 +175,7 @@ describe('a followed Library Import scan shows what the server tells', () => {
       eventReplayLimit: 300,
     }))
 
-    await server.handler!.resync()
+    await server.handler!.resync(() => true)
 
     expect(store.scanTask).toMatchObject({ jobExternalId: 'job-7', status: 'running' })
     expect(store.scanTaskActive).toBe(true)

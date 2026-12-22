@@ -1002,7 +1002,8 @@ class ApiService {
   // refusals are errors with their status and body
   // The service asks the server as soon as the app opens, before the startup token has come: the first
   // calls wait for it (one fetch for all of them) instead of being refused for lacking it
-  async postJson(endpoint: string, body: unknown): Promise<unknown> {
+  // A signal gives the request up when it aborts (the caller's timeout)
+  async postJson(endpoint: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
     if (!this.antiforgeryToken) {
       this.tokenReadyPromise ??= this.ensureAntiforgeryForCurrentAuth()
     }
@@ -1010,6 +1011,7 @@ class ApiService {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal,
     })
   }
 
