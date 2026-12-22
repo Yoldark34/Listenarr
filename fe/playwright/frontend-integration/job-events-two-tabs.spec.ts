@@ -24,7 +24,6 @@ import {
   heldFolderList,
   incoming,
   incomingBook,
-  jobEnd,
   openHistory,
   openLibraryImport,
   scanError,
@@ -35,6 +34,7 @@ import {
   toast,
   waitingModal,
   historyLines,
+  goInApp,
 } from './support/library-import-scan-helpers.js'
 
 // Two tabs of one browser, and the server's events between them: what one tab does, the other shows,
@@ -61,21 +61,10 @@ async function startQueuedAndLeaveForJobs(page: Page, api: ApiStubs) {
   await page.getByTestId('scan-button').click()
   await expect.poll(() => api.calls('startLibraryImportScan-queued').length).toBe(1)
   // In the app, with no cog opened: opening it reads the jobs, in every tab
-  await page.evaluate(() => {
-    history.pushState({}, '', '/activity')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  })
+  await goInApp(page, '/activity')
   await expect(page).toHaveURL(/\/activity/)
   heldStart.release()
   return scan
-}
-
-// A move to another page of the app, with no page load
-async function goInApp(page: Page, url: string) {
-  await page.evaluate((to) => {
-    history.pushState({}, '', to)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, url)
 }
 
 // Where the app keeps the id of the browser (shared by its tabs), for a test that makes the server know it
@@ -101,7 +90,8 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     await expect(jobsTab.getByTestId('job-row')).toContainText('Scan of Incoming finished')
     await expect(jobsTab.getByTestId('job-row')).toContainText('1 unmatched book')
     await page.bringToFront()
-    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
   })
 
   test('a scan queued in one tab toasts there only, and the other tab lists it waiting', async ({
@@ -113,8 +103,10 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     await startQueuedAndLeaveForJobs(page, api)
 
     // The toast is the starting tab's alone; the other tab lists the scan, waiting for the user
-    await expect(attentionToast(page)).toBeVisible(jobEnd)
-    await expect(otherTab.getByTestId('job-row')).toContainText('Waiting for you', jobEnd)
+    await api.jobEvents.idle()
+    await expect(attentionToast(page)).toBeVisible()
+    await api.jobEvents.idle()
+    await expect(otherTab.getByTestId('job-row')).toContainText('Waiting for you')
     await expect(toast(otherTab)).toHaveCount(0)
   })
 
@@ -125,19 +117,23 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     const otherTab = await openTab(page, api, '/jobs')
     await page.bringToFront()
     await startQueuedAndLeaveForJobs(page, api)
-    await expect(attentionToast(page)).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(attentionToast(page)).toBeVisible()
 
     // The question is asked where the scan's folder is shown, and answered there. The tab goes there in
     // the app, as a user does: a page load costs seconds on a loaded machine, and none is the point
     await goInApp(otherTab, `/library-import?rootFolder=${incoming.id}`)
-    await expect(waitingModal(otherTab)).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(waitingModal(otherTab)).toBeVisible()
     await otherTab.getByTestId('waiting-decide').click()
 
     // The server's next event answers it for every tab: the toast goes, the scan is no longer waiting
-    await expect(attentionToast(page)).toHaveCount(0, jobEnd)
+    await api.jobEvents.idle()
+    await expect(attentionToast(page)).toHaveCount(0)
     await goInApp(otherTab, '/jobs')
     const scanRow = otherTab.getByTestId('job-row')
-    await expect(scanRow).toContainText('Scanning Incoming', jobEnd)
+    await api.jobEvents.idle()
+    await expect(scanRow).toContainText('Scanning Incoming')
     await expect(scanRow).not.toContainText('Waiting for you')
   })
 
@@ -164,7 +160,8 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     await openLibraryImport(page, api)
 
     // The tab shows the scan of its folder (the wheel, drawn once the scan's state is known): no question
-    await expect(scanningWheel(page)).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(scanningWheel(page)).toBeVisible()
     await expect(waitingModal(page)).toHaveCount(0)
   })
 
@@ -173,7 +170,8 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     scan.finish([incomingBook])
-    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
 
     const newTab = await openTab(page, api, `/library-import?rootFolder=${incoming.id}`)
 
@@ -222,8 +220,10 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     await api.gotoSynced(page, '/activity')
     const otherTab = await openTab(page, api, '/activity')
     scan.finish([incomingBook])
-    await expect(page.locator(BADGE)).toHaveText('1', jobEnd)
-    await expect(otherTab.locator(BADGE)).toHaveText('1', jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator(BADGE)).toHaveText('1')
+    await api.jobEvents.idle()
+    await expect(otherTab.locator(BADGE)).toHaveText('1')
 
     await page.bringToFront()
     await cogButton(page).click()
@@ -243,8 +243,10 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     const otherTab = await openTab(page, api, '/jobs')
     scan.finish([incomingBook])
     scan.expire()
-    await expect(page.getByTestId('job-row')).toHaveCount(1, jobEnd)
-    await expect(otherTab.getByTestId('job-row')).toHaveCount(1, jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.getByTestId('job-row')).toHaveCount(1)
+    await api.jobEvents.idle()
+    await expect(otherTab.getByTestId('job-row')).toHaveCount(1)
 
     await page.bringToFront()
     await page.getByTestId('job-dismiss').click()
@@ -279,7 +281,8 @@ test.describe('two tabs of one browser, through the server events (API-stubbed)'
     await api.gotoSynced(page, '/activity')
 
     await page.getByRole('button', { name: /notifications/i }).click()
-    await expect(page.getByTestId('notifications-menu')).toContainText('Moving audiobook', jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.getByTestId('notifications-menu')).toContainText('Moving audiobook')
     await expect(page.getByTestId('notifications-menu')).toContainText('Verifying source')
 
     await api.gotoSynced(page, '/jobs')

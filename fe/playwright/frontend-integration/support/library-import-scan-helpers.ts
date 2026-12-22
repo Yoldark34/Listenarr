@@ -27,8 +27,8 @@ import {
 // repeat. The stubbed server's own states are in support/library-import-scan-job-stub.
 export const incoming = { id: 1, name: 'Incoming', path: '/incoming' }
 export const archive = { id: 2, name: 'Archive', path: '/archive' }
-// The page follows a job by polling it every 5 s (SignalR only speeds it up)
-export const jobEnd = { timeout: 10_000 }
+// The reveal of the results area: its line stays readable for 300 ms, then fades over 200 ms
+export const REVEAL_MS = 500
 export const rootFolders = [
   rootFolderFixture({
     ...incoming,
@@ -94,15 +94,37 @@ export async function openHistory(page: Page) {
   await expect(toggle).toHaveText('Hide scan history (last 10)')
 }
 
+// The first time the paused clock may stand at, ahead of the page's own: it moves on in real time between
+// the page's time being read and the pause, so a pause set too near is in the past and is tried again
+// further on
+const FIRST_PAUSE_MARGIN_MS = 50
+
 /**
  * Freezes the page clock: until `runFor`, no page timer fires. `clock.install()` alone leaves the
  * clock ticking in real time, so on a slow machine a 300 ms fade can end between two assertions of
- * the state it is in.
+ * the state it is in. It stops at the nearest time the clock has not passed yet, so the least of the
+ * page's timers fire on the way.
  */
 export async function pauseClock(page: Page) {
-  const now = await page.evaluate(() => Date.now())
-  // Room for a slow machine: the clock keeps running between the read and the pause
-  await page.clock.pauseAt(new Date(now + 1_000))
+  const LAST_MARGIN_MS = 30_000
+  for (let margin = FIRST_PAUSE_MARGIN_MS; ; margin *= 2) {
+    const now = await page.evaluate(() => Date.now())
+    try {
+      await page.clock.pauseAt(new Date(now + margin))
+      return
+    } catch (refused) {
+      // Only a pause in the past is tried again, later
+      if (margin > LAST_MARGIN_MS || !/past|before|already/i.test(String(refused))) throw refused
+    }
+  }
+}
+
+// A move to another page of the app, with no page load
+export async function goInApp(page: Page, url: string) {
+  await page.evaluate((to) => {
+    history.pushState({}, '', to)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, url)
 }
 
 export async function openLibraryImport(page: Page, api: ApiStubs, folderId = incoming.id) {
@@ -112,8 +134,8 @@ export async function openLibraryImport(page: Page, api: ApiStubs, folderId = in
 }
 
 // The current scan's status, as the page shows it on the scan section
-export async function waitForScanStatus(page: Page, status: string, timeout?: { timeout: number }) {
-  await expect(page.locator(`[data-scan-status="${status}"]`).first()).toBeAttached(timeout)
+export async function waitForScanStatus(page: Page, status: string) {
+  await expect(page.locator(`[data-scan-status="${status}"]`).first()).toBeAttached()
 }
 
 export async function startScan(page: Page, api: ApiStubs, name: string) {
@@ -158,31 +180,36 @@ export async function queueScanBehindArchive(page: Page, api: ApiStubs) {
   return scan
 }
 
+// The test's server, for what moves the page clock: it answers before the clock moves on
+type ServerSignal = { idle: () => Promise<void> }
+
 // Runs the paused page clock in small steps until the locator shows, then stops: a step (100 ms) is
 // shorter than a room (200 ms) and than the reveal's hold (500 ms), so what shows is asserted within
-// one step of showing, whatever the speed of the machine. The server's answers arrive in real time
-// between steps; the page's timers move only here. It gives up after 30 s of real time, however
-// slow the server: the wait is for the element, not for a number of steps.
-export async function runUntil(page: Page, locator: Locator) {
+// one step of showing, whatever the speed of the machine. Each step waits for the server to be idle: what
+// the page waits for (a request sent again after its delay, a reveal) is armed by the server's answer,
+// so the clock never runs ahead of it. The test's own timeout bounds the wait, not a time of its own.
+export async function runUntil(page: Page, server: ServerSignal, locator: Locator) {
   const STEP_MS = 100
-  const REAL_TIME_LIMIT_MS = 30_000
-  const giveUpAt = Date.now() + REAL_TIME_LIMIT_MS
-  while ((await locator.count()) === 0 && Date.now() < giveUpAt) await page.clock.runFor(STEP_MS)
-  await expect(locator.first(), 'nothing showed while the page clock ran').toBeAttached({
-    timeout: 1_000,
-  })
+  while ((await locator.count()) === 0) {
+    await server.idle()
+    await page.clock.runFor(STEP_MS)
+  }
+  await expect(locator.first(), 'nothing showed while the page clock ran').toBeAttached()
 }
 
 // Runs the paused page clock in small steps until the condition holds, as `runUntil` does for an element:
-// what the page waits for (a request sent again after its delay) comes once its timer exists, which the
-// page sets when the server's answer reaches it, in real time. Gives up after 30 s of real time.
-export async function runClockUntil(page: Page, condition: () => boolean, stepMs = 250) {
-  const giveUpAt = Date.now() + 30_000
-  while (!condition() && Date.now() < giveUpAt) {
+// what the page waits for comes once its timer exists, which the page sets when the server's answer
+// reaches it, so each step waits for the server to be idle first
+export async function runClockUntil(
+  page: Page,
+  server: ServerSignal,
+  condition: () => boolean,
+  stepMs = 250,
+) {
+  while (!condition()) {
+    await server.idle()
     await page.clock.runFor(stepMs)
-    await page.waitForTimeout(20)
   }
-  expect(condition(), 'the condition never held while the page clock ran').toBe(true)
 }
 
 /**

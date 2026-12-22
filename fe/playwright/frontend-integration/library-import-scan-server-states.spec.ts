@@ -21,7 +21,6 @@ import {
   cancelScanButton,
   incoming,
   incomingBook,
-  jobEnd,
   openLibraryImport,
   pauseClock,
   runClockUntil,
@@ -63,11 +62,10 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
       // The page sets its resend timer when the refusal reaches it, in real time: the clock moves a step
       // at a time until the try comes, and the try may not come before its delay has passed
       let moved = 0
-      const giveUpAt = Date.now() + 15_000
-      while (api.jobEvents.commandsReceived === tries && Date.now() < giveUpAt) {
+      while (api.jobEvents.commandsReceived === tries) {
+        await api.jobEvents.idle()
         await page.clock.runFor(RESEND_STEP_MS)
         moved += RESEND_STEP_MS
-        await page.waitForTimeout(20)
       }
       expect(api.jobEvents.commandsReceived).toBeGreaterThan(tries)
       expect(moved).toBeGreaterThanOrEqual(wait - RESEND_STEP_MS)
@@ -76,7 +74,11 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     await expect(scanError(page)).toContainText('did not answer the start of this scan')
     // The server is back: it is told the page gave up, so a start that reaches it later is refused
     api.jobEvents.unreachable = false
-    await runClockUntil(page, () => api.calls('failLibraryImportScan-down').length > 0)
+    await runClockUntil(
+      page,
+      api.jobEvents,
+      () => api.calls('failLibraryImportScan-down').length > 0,
+    )
     await api.wait('failLibraryImportScan-down')
     expect(api.calls('failLibraryImportScan-down')[0]!.request.body.payload.reason).toBe(
       'start-unanswered',
@@ -96,7 +98,11 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     await expect.poll(() => api.jobEvents.commandsReceived).toBeGreaterThan(0)
 
     api.jobEvents.unreachable = false
-    await runClockUntil(page, () => api.calls('startLibraryImportScan-lost').length > 0)
+    await runClockUntil(
+      page,
+      api.jobEvents,
+      () => api.calls('startLibraryImportScan-lost').length > 0,
+    )
 
     await api.wait('startLibraryImportScan-lost')
     await waitForScanStatus(page, 'running')
@@ -122,10 +128,15 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     scan.finish([incomingBook])
     await expect.poll(() => api.jobEvents.eventCount).toBeGreaterThan(1)
 
-    await runClockUntil(page, () => api.calls('startLibraryImportScan-joined').length > 1)
+    await runClockUntil(
+      page,
+      api.jobEvents,
+      () => api.calls('startLibraryImportScan-joined').length > 1,
+    )
 
     // The page asked again and says what happened to the scan it joined; it started none of its own
-    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
     await expect(scanError(page)).toHaveCount(0)
     expect(
       api.calls('startLibraryImportScan-joined').map((call) => call.request.body.resend),
@@ -149,7 +160,11 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     await expect.poll(() => api.jobEvents.commandsReceived).toBeGreaterThan(0)
     await waitForScanStatus(page, 'canceling')
     api.jobEvents.unreachable = false
-    await runClockUntil(page, () => api.calls('cancelLibraryImportScan-cancel-down').length > 0)
+    await runClockUntil(
+      page,
+      api.jobEvents,
+      () => api.calls('cancelLibraryImportScan-cancel-down').length > 0,
+    )
 
     await waitForScanStatus(page, 'canceled')
     expect(api.calls('cancelLibraryImportScan-cancel-down')).toHaveLength(1)
@@ -170,7 +185,11 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
 
     await cancelScanButton(page).click()
     api.jobEvents.unreachable = false
-    await runClockUntil(page, () => api.calls('cancelLibraryImportScan-unanswered').length > 0)
+    await runClockUntil(
+      page,
+      api.jobEvents,
+      () => api.calls('cancelLibraryImportScan-unanswered').length > 0,
+    )
 
     await api.wait('cancelLibraryImportScan-unanswered')
     await waitForScanStatus(page, 'canceled')
@@ -203,7 +222,8 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     scan.finish([incomingBook])
-    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
 
     // Another browser scanned the folder again: the server replaced this job, and the folder's saved
     // results are the newer scan's
@@ -218,7 +238,8 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     scan.replace('another-browser-scan')
     await page.clock.runFor(1_000)
 
-    await expect(page.locator('.import-row', { hasText: 'Newer Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Newer Book' })).toBeVisible()
     await expect(page.locator('.import-row', { hasText: 'Found Book' })).toHaveCount(0)
     await waitForScanStatus(page, 'replaced')
   })
@@ -238,11 +259,12 @@ test.describe('Library Import scans as the server says (API-stubbed)', () => {
     await pauseClock(page)
 
     await api.jobEvents.restart()
-    await runClockUntil(page, () => hub.totalConnections() > connectionsBefore)
+    await runClockUntil(page, api.jobEvents, () => hub.totalConnections() > connectionsBefore)
     // Reconnected: its catch-up and resync run on the page clock too, so it runs again
     await page.clock.resume()
 
-    await expect(page.locator('[data-scan-status="running"]')).toHaveCount(0, jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('[data-scan-status="running"]')).toHaveCount(0)
     await expect(page.getByTestId('scan-button')).toBeEnabled()
     await api.gotoSynced(page, '/jobs')
     await expect(page.getByTestId('job-row')).toHaveCount(0)

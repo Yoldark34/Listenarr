@@ -24,10 +24,9 @@ import {
   pauseClock,
   stubScanFolders,
   toast,
+  REVEAL_MS,
 } from './support/library-import-scan-helpers.js'
 
-// The reveal of the results area: its line stays readable for 300 ms, then fades over 200 ms
-const REVEAL_MS = 500
 const GONE_LINE = 'Results no longer available: the server no longer has them'
 
 const revealLine = (page: Page) => page.getByTestId('results-reveal-found')

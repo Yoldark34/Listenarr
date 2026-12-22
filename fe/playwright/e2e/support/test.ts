@@ -142,23 +142,29 @@ async function currentScan(page: Page): Promise<{ id: string; status: string } |
  * while a scan runs: the end is that of the new scan the page names. The statuses it waits for are
  * the server's final ones the scan itself ends with (a scan the server replaced or forgot is an
  * older scan, never the one just started). A scan that waits for the user (another scan of the
- * stack is running) is no end: it fails at once instead of timing out. It returns once the reveal
- * of the results is over, when they can be used.
+ * stack is running) is no end: it fails at once instead of timing out. The caller says which end it
+ * expects: a scan that ends otherwise fails the test at once with the status it ended with. It returns
+ * once the reveal of the results is over, when they can be used.
  */
-export async function scan(page: Page) {
+export type ScanEnd = 'done' | 'failed' | 'canceled'
+
+export async function scan(page: Page, expected: ScanEnd[]) {
   const before = (await currentScan(page))?.id
   await scanButton(page).click()
+  let ended: string | null = null
   await expect
     .poll(
       async () => {
         if (await page.getByTestId('waiting-modal').isVisible())
           throw new Error('The scan waits for the user: another scan is running on the server')
         const task = await currentScan(page)
-        return task && task.id !== before ? task.status : null
+        ended = task && task.id !== before ? task.status : null
+        return ended !== null && ['done', 'failed', 'canceled'].includes(ended)
       },
       { timeout: 60_000 },
     )
-    .toMatch(/^(done|failed|canceled)$/)
+    .toBe(true)
+  expect(expected, `the scan ended ${ended}`).toContain(ended)
   // The results are out of reach (inert) while their reveal plays: the scan is over for a test once
   // the user can use them (drag a column, click a row)
   await expect(page.locator('.results-reveal-content[inert]')).toHaveCount(0)

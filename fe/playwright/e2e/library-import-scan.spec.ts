@@ -30,7 +30,7 @@ test.describe('Library Import scan', () => {
     await expect(page.locator('.folder-select option:checked')).toHaveText('E2E Import')
     await expect(page.getByRole('heading', { name: 'No scan results yet' })).toBeVisible()
 
-    await scan(page)
+    await scan(page, ['done'])
     await expect(page.locator('.import-row')).toHaveCount(importBooks.length)
     expect(await rowFolders(page)).toEqual(importBooks)
     await expect(page.locator('.import-row .folder-name')).toHaveText([
@@ -98,7 +98,7 @@ test.describe('Library Import scan', () => {
 
   test('shows how long ago the saved results were scanned', async ({ page }) => {
     await openLibraryImport(page)
-    await scan(page)
+    await scan(page, ['done'])
 
     const now = Date.now()
     for (const [offset, label] of [
@@ -117,7 +117,7 @@ test.describe('Library Import scan', () => {
     await page.locator('.folder-select').selectOption({ label: 'E2E Empty' })
     await expect(page.getByRole('heading', { name: 'No scan results yet' })).toBeVisible()
 
-    await scan(page)
+    await scan(page, ['done'])
     await expect(page.getByRole('heading', { name: 'All files are in your library' })).toBeVisible()
     await expect(page.locator('.import-row')).toHaveCount(0)
   })
@@ -125,7 +125,7 @@ test.describe('Library Import scan', () => {
   test("switching root folders shows each folder's own saved results", async ({ page }) => {
     await openLibraryImport(page)
     await page.locator('.folder-select').selectOption({ label: 'E2E Second' })
-    await scan(page)
+    await scan(page, ['done'])
     expect(await rowFolders(page)).toEqual([folder.Tarzan])
 
     await page.locator('.folder-select').selectOption({ label: 'E2E Import' })
@@ -186,7 +186,7 @@ test.describe('Library Import scan', () => {
       })
       const root = (await response.json()) as { id: number }
       await openLibraryImport(page, `?rootFolder=${root.id}`)
-      await scan(page)
+      await scan(page, ['done'])
       await expect(page.locator('.scan-warning')).toContainText(
         'One path could not be read and was skipped. Other readable library-import results were preserved.',
       )
@@ -231,7 +231,7 @@ test.describe('Library Import scan', () => {
     await page.route('**/hubs/**', (route) => route.abort())
     await page.routeWebSocket(/\/hubs\//, (socket) => socket.close())
     await openLibraryImport(page)
-    await scan(page)
+    await scan(page, ['done'])
     await expect(page.locator('.import-row')).toHaveCount(importBooks.length)
   })
 })

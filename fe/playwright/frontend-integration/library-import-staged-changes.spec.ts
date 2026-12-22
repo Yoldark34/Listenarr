@@ -29,10 +29,8 @@ import {
   stubScanFolders,
   toast,
   runUntil,
+  REVEAL_MS,
 } from './support/library-import-scan-helpers.js'
-
-// The reveal of the results area: its line stays readable for 300 ms, then fades over 200 ms
-const REVEAL_MS = 500
 
 // The line over the area when it was answered, and the wheel while it waits
 // Which query of the job event service a request asks
@@ -158,7 +156,7 @@ test.describe('Library Import changes of the results area the user did not cause
 
     await api.stubLibraryImportSavedResults(incoming.id, [incomingBook])
     scan.finish([incomingBook])
-    await runUntil(page, revealLine(page))
+    await runUntil(page, api.jobEvents, revealLine(page))
 
     await expect(revealLine(page)).toHaveText(
       'Newer scan results from another browser: 1 unmatched file',

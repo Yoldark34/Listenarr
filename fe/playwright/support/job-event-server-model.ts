@@ -208,7 +208,7 @@ export function jobEventEnvelope(scan: Scan, triggeredBy: Actor | null, rootFold
 
 // The events a replay answers: those of the buffer inside one of the ranges asked (after, until excluded)
 export function replayedEvents(
-  buffer: Array<{ eventId: string; envelope: unknown }>,
+  buffer: Array<{ eventId: string; envelope: unknown; lost: boolean }>,
   ranges: Array<{ after: string; until?: string }>,
 ) {
   const countOf = (eventId: string) => Number(eventId.split('-')[1])
@@ -219,5 +219,11 @@ export function replayedEvents(
         (range.until === undefined || countOf(eventId) < countOf(range.until)),
     ),
   )
-  return { events: events.map(({ envelope }) => envelope) }
+  return {
+    events: events.map(({ envelope }) => envelope),
+    lost: events.some((event) => event.lost),
+  }
 }
+
+/** The events the server's replay buffer keeps (the last ones), as the backend's default. */
+export const REPLAY_BUFFER_SIZE = 500

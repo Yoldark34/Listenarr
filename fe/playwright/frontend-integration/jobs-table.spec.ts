@@ -21,7 +21,6 @@ import type { ApiStubs } from '../support/api-stubs.js'
 import {
   incoming,
   incomingBook,
-  jobEnd,
   openLibraryImport,
   pauseClock,
   runUntil,
@@ -29,11 +28,10 @@ import {
   startScan,
   stubScanFolders,
   waitForScanStatus,
+  REVEAL_MS,
+  goInApp,
 } from './support/library-import-scan-helpers.js'
 import { MANY_JOBS, serverJobs, settledBox, SLOT_MS } from './support/jobs-page-helpers.js'
-
-// The reveal of a job changing state: its line stays readable for 300 ms, then fades over 200 ms
-const REVEAL_MS = 500
 
 test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-stubbed)', () => {
   test.beforeEach(async ({ api }) => {
@@ -95,7 +93,8 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
     const scan = await api.stubLibraryImportScanJob(incoming.id, 'scan-a')
     await startScan(page, api, 'scan-a')
     scan.finish([])
-    await waitForScanStatus(page, 'done', jobEnd)
+    await api.jobEvents.idle()
+    await waitForScanStatus(page, 'done')
 
     await api.gotoSynced(page, '/jobs')
 
@@ -109,15 +108,9 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
   // the app (the page asks the server again as it mounts), which costs a fraction of a load
   async function showJobsPage(page: Page, api: ApiStubs) {
     if (page.url().includes('/jobs')) {
-      await page.evaluate(() => {
-        history.pushState({}, '', '/activity')
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      })
+      await goInApp(page, '/activity')
       await expect(page.getByTestId('jobs-frame')).toHaveCount(0)
-      await page.evaluate(() => {
-        history.pushState({}, '', '/jobs')
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      })
+      await goInApp(page, '/jobs')
     } else await api.gotoSynced(page, '/jobs')
   }
 
@@ -262,7 +255,7 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
 
     await serverJobs(api, 0, 1, 50)
     const entering = page.locator('.jobs-row--entering')
-    await runUntil(page, entering)
+    await runUntil(page, api.jobEvents, entering)
 
     await expect(entering).toHaveCount(1)
     // Empty: nothing of the job, no reveal yet
@@ -302,7 +295,7 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
     await openJobsWithOneFinished(page, api)
 
     await serverJobs(api, 0, 1, 50)
-    await runUntil(page, page.getByTestId('job-row').nth(1))
+    await runUntil(page, api.jobEvents, page.getByTestId('job-row').nth(1))
 
     await expect(page.getByTestId('job-change-line')).toHaveCount(1)
     const frames = await page.evaluate(() => (window as unknown as { frames: string[] }).frames)
@@ -341,7 +334,8 @@ test.describe('the Jobs table: its fixed frame, footer, rooms and columns (API-s
       await openLibraryImport(page, api)
       await startScan(page, api, 'scan-a')
       scan.finish([incomingBook])
-      await waitForScanStatus(page, 'done', jobEnd)
+      await api.jobEvents.idle()
+      await waitForScanStatus(page, 'done')
       await api.gotoSynced(page, '/jobs')
       await expect(page.getByTestId('job-row')).toHaveCount(1)
 

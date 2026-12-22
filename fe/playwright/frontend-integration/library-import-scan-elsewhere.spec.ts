@@ -24,7 +24,6 @@ import {
   historyLines,
   incoming,
   incomingBook,
-  jobEnd,
   openHistory,
   openLibraryImport,
   scanningWheel,
@@ -67,7 +66,8 @@ test.describe('Library Import scans of other browsers, from the server (API-stub
   }) => {
     await api.stubLibraryImportScanJob(incoming.id, 'elsewhere', { startedElsewhere: true })
     await openLibraryImport(page, api)
-    await expect(scanningWheel(page)).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(scanningWheel(page)).toBeVisible()
 
     await openHistory(page)
     await expect(historyLines(page).getByTestId('origin-tag')).toHaveText('Another browser')
@@ -95,7 +95,8 @@ test.describe('Library Import scans of other browsers, from the server (API-stub
 
     await openLibraryImport(page, api)
 
-    await expect(scanningWheel(page)).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(scanningWheel(page)).toBeVisible()
     // Its cancel is on the Jobs page, which asks first
     await expect(cancelScanButton(page)).toBeDisabled()
     // The server's saved results of the folder are those of its last completed scan, which the page
@@ -117,21 +118,25 @@ test.describe('Library Import scans of other browsers, from the server (API-stub
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     first.finish([incomingBook])
-    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
 
     await api.stubLibraryImportScanJob(incoming.id, 'elsewhere', { startedElsewhere: true })
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
 
-    await expect(scanningWheel(page)).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(scanningWheel(page)).toBeVisible()
     await openHistory(page)
-    await expect(historyLines(page).filter({ hasText: 'Stale' })).toHaveCount(1, jobEnd)
+    await api.jobEvents.idle()
+    await expect(historyLines(page).filter({ hasText: 'Stale' })).toHaveCount(1)
   })
 
   test('does not stop this browser from scanning another folder', async ({ page, api }) => {
     await api.stubLibraryImportScanJob(incoming.id, 'elsewhere', { startedElsewhere: true })
     await api.stubLibraryImportScanJob(archive.id, 'own')
     await openLibraryImport(page, api)
-    await expect(scanningWheel(page)).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(scanningWheel(page)).toBeVisible()
 
     await folderSelect(page).selectOption(String(archive.id))
     await page.getByTestId('scan-button').click()
@@ -146,7 +151,8 @@ test.describe('Library Import scans of other browsers, from the server (API-stub
   }) => {
     await api.stubLibraryImportScanJob(incoming.id, 'elsewhere', { startedElsewhere: true })
     await openLibraryImport(page, api)
-    await expect(scanningWheel(page)).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(scanningWheel(page)).toBeVisible()
     const jobsTab = await page.context().newPage()
     await api.gotoSynced(jobsTab, '/jobs')
 

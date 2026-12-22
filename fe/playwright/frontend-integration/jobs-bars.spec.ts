@@ -22,7 +22,6 @@ import {
   cogButton,
   incoming,
   incomingBook,
-  jobEnd,
   openLibraryImport,
   pauseClock,
   runUntil,
@@ -30,10 +29,9 @@ import {
   startScan,
   stubScanFolders,
   waitForScanStatus,
+  REVEAL_MS,
 } from './support/library-import-scan-helpers.js'
 
-// The reveal of a job changing state: its line stays readable for 300 ms, then fades over 200 ms
-const REVEAL_MS = 500
 // The status palette (base.css): progress blue, success green, error red, idle grey
 const BLUE = 'rgb(52, 152, 219)'
 const GREEN = 'rgb(46, 204, 113)'
@@ -78,7 +76,11 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     scan.finish([incomingBook])
     // The job enters the Finished section: its room opens before its line shows. The clock steps from
     // the change itself, so the line is asserted right after it shows, not after the hold has passed
-    await runUntil(page, page.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }))
+    await runUntil(
+      page,
+      api.jobEvents,
+      page.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }),
+    )
 
     await expect(page.getByTestId('job-change-line')).toHaveText(FINISHED_LINE)
     // Greyed while the line is read, in its new section (the class, not the opacity: CSS animations
@@ -99,7 +101,8 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     scan.finish([incomingBook])
-    await waitForScanStatus(page, 'done', jobEnd)
+    await api.jobEvents.idle()
+    await waitForScanStatus(page, 'done')
 
     await api.gotoSynced(page, '/jobs')
 
@@ -123,7 +126,11 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     await expect(menu.locator('[data-testid="job-bar"][data-state="running"]')).toBeVisible()
 
     scan.finish([incomingBook])
-    await runUntil(page, menu.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }))
+    await runUntil(
+      page,
+      api.jobEvents,
+      menu.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }),
+    )
 
     await expect(menu.getByTestId('job-change-line')).toHaveText(FINISHED_LINE)
     await page.clock.runFor(REVEAL_MS)
@@ -157,7 +164,11 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     const before = await measure()
 
     scan.finish([incomingBook])
-    await runUntil(page, menu.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }))
+    await runUntil(
+      page,
+      api.jobEvents,
+      menu.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }),
+    )
     await expect(menu.getByTestId('job-change-line')).toHaveText(FINISHED_LINE)
     const during = await measure()
     await page.clock.runFor(REVEAL_MS)
@@ -179,7 +190,11 @@ test.describe('the bars of the jobs, on the Jobs page and in the cog (API-stubbe
     await expect(runningBar(page)).toBeVisible()
     await pauseClock(page)
     scan.finish([incomingBook])
-    await runUntil(page, page.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }))
+    await runUntil(
+      page,
+      api.jobEvents,
+      page.getByTestId('job-change-line').filter({ hasText: FINISHED_LINE }),
+    )
     await expect(page.getByTestId('job-change-line')).toHaveText(FINISHED_LINE)
     const measure = () => boxesOf(page.getByTestId('job-row'), page.getByTestId('jobs-frame'))
     const during = await measure()

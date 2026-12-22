@@ -20,7 +20,6 @@ import {
   cogButton,
   incoming,
   incomingBook,
-  jobEnd,
   openLibraryImport,
   pauseClock,
   setTabHidden,
@@ -47,7 +46,8 @@ test.describe('the cog and a scan of the folder shown on Library Import (API-stu
     await expect(cogButton(page)).toHaveAccessibleName('Jobs')
 
     scan.finish([incomingBook])
-    await waitForScanStatus(page, 'done', jobEnd)
+    await api.jobEvents.idle()
+    await waitForScanStatus(page, 'done')
     await expect(cogButton(page)).toHaveAccessibleName('Jobs')
   })
 
@@ -65,7 +65,8 @@ test.describe('the cog and a scan of the folder shown on Library Import (API-stu
     await expect(cogButton(page)).toHaveAccessibleName('Jobs, 1 unread')
 
     scan.finish([incomingBook])
-    await waitForScanStatus(page, 'done', jobEnd)
+    await api.jobEvents.idle()
+    await waitForScanStatus(page, 'done')
     await expect(cogButton(page)).toHaveAccessibleName('Jobs, 1 unread')
 
     await setTabHidden(page, false)

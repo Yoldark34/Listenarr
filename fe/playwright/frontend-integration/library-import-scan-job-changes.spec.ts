@@ -28,10 +28,9 @@ import {
   toast,
   waitForScanStatus,
   runUntil,
+  REVEAL_MS,
 } from './support/library-import-scan-helpers.js'
 
-// The reveal of the results area: its line stays readable for 300 ms, then fades over 200 ms
-const REVEAL_MS = 500
 const GONE_LINE = 'Results no longer available: the server no longer has them'
 
 const revealLine = (page: Page) => page.getByTestId('results-reveal-found')
@@ -57,7 +56,7 @@ test.describe('Library Import scans the server dropped, found at the page round 
     await pauseClock(page)
 
     scan.expire()
-    await runUntil(page, revealLine(page))
+    await runUntil(page, api.jobEvents, revealLine(page))
 
     await expect(revealLine(page)).toHaveText(GONE_LINE)
     await expect(page.getByTestId('results-gone')).toContainText('Results no longer available')
@@ -84,7 +83,7 @@ test.describe('Library Import scans the server dropped, found at the page round 
     scan.replace('scan-b')
     await api.stubLibraryImportScanJob(incoming.id, 'scan-b', { startedElsewhere: true })
     api.serverLosesResults(incoming.id)
-    await runUntil(page, page.getByTestId('results-reveal-pending-text'))
+    await runUntil(page, api.jobEvents, page.getByTestId('results-reveal-pending-text'))
 
     await expect(page.getByTestId('results-reveal-pending-text')).toHaveText(
       'Another browser is scanning Incoming…',

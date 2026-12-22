@@ -33,6 +33,9 @@ async function listenToJobEvents(page: Page) {
   })
 }
 
+// This spec has no job event server: nothing to wait for before the clock moves
+const NO_SERVER = { idle: async () => undefined }
+
 const heardJobEvents = (page: Page) =>
   page.evaluate(
     () => (window as unknown as { heardJobEvents: Array<[string, unknown]> }).heardJobEvents,
@@ -87,7 +90,7 @@ test.describe('the stubbed job event hub (API-stubbed)', () => {
     await pauseClock(page)
 
     await hub.drop()
-    await runClockUntil(page, () => hub.totalConnections() > connectionsBefore)
+    await runClockUntil(page, NO_SERVER, () => hub.totalConnections() > connectionsBefore)
 
     await expect.poll(() => hub.connections()).toBeGreaterThan(0)
   })

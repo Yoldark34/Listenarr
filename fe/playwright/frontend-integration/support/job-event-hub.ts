@@ -106,11 +106,11 @@ export async function goToAndSync(
   page.on('response', onResponse)
   await page.goto(url)
   await expect
-    .poll(answeredLists, { message: 'the page fetching the scans of the server', timeout: 0 })
+    .poll(answeredLists, { message: 'the page fetching the scans of the server' })
     .toBeGreaterThan(asked)
   await Promise.all(lists)
   page.off('response', onResponse)
   await expect
-    .poll(() => hub.connections(), { message: 'the page connecting its job event hub', timeout: 0 })
+    .poll(() => hub.connections(), { message: 'the page connecting its job event hub' })
     .toBeGreaterThan(0)
 }

@@ -63,6 +63,15 @@ export function jobEndedReply(
   }
 }
 
+/**
+ * The id a status or results answer carries: the id the page asked under, plus the scan's own when the
+ * asked id is one a joining start led to (the answer is of that id, and names the scan).
+ */
+export const askedIdsOf = (asked: string, scanId: string) => ({
+  jobExternalId: asked,
+  ...(asked !== scanId ? { scanJobExternalId: scanId } : {}),
+})
+
 /** `409 job_id_conflict`, the browser's id already led to something it may not take over. */
 export const jobIdConflictReply = (message: string): ApiReply => ({
   statusCode: 409,
@@ -110,6 +119,7 @@ export function replayRefusal(
   boot: number,
   latestCount: number,
   limit: number,
+  firstCount: number,
 ): string | null {
   if (!ranges || ranges.length === 0) return 'invalid_ranges'
   if (ranges.length > MAX_REPLAY_RANGES) return 'replay_limit_exceeded'
@@ -125,9 +135,14 @@ export function replayRefusal(
   if (ids.some((id) => id.boot !== boot)) return 'boot_mismatch'
   if (latestCount < 0 || ids.some((id) => id.count > latestCount)) return 'invalid_ranges'
   let asked = 0
+  let oldestAsked = Number.MAX_SAFE_INTEGER
   for (const { after, until } of parsed) {
     const lastCount = until ? until.count - 1 : latestCount
-    asked += Math.max(0, lastCount - after.count)
+    const inRange = Math.max(0, lastCount - after.count)
+    asked += inRange
+    if (inRange > 0) oldestAsked = Math.min(oldestAsked, after.count + 1)
   }
-  return asked > limit ? 'replay_limit_exceeded' : null
+  if (asked > limit) return 'replay_limit_exceeded'
+  // The buffer slid past the oldest event asked for
+  return oldestAsked < firstCount ? 'events_unavailable' : null
 }

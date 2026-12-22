@@ -22,7 +22,6 @@ import {
   historyLines,
   incoming,
   incomingBook,
-  jobEnd,
   openHistory,
   openLibraryImport,
   scanError,
@@ -65,7 +64,8 @@ test.describe('Library Import scans shared with other browsers and tabs (API-stu
       await expect(toast(page)).toHaveCount(0)
       scan.finish([incomingBook])
 
-      await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+      await api.jobEvents.idle()
+      await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
       await expect(page.getByTestId('results-reveal-content')).not.toHaveAttribute('inert')
       // Nothing was settled by the page, and its own scan was never started
       expect(api.calls('startLibraryImportScan-elsewhere')).toHaveLength(1)
@@ -80,7 +80,8 @@ test.describe('Library Import scans shared with other browsers and tabs (API-stu
 
       scan.cancel()
 
-      await expect(scanError(page)).toContainText('Scan canceled from another browser', jobEnd)
+      await api.jobEvents.idle()
+      await expect(scanError(page)).toContainText('Scan canceled from another browser')
       await expect(page.getByTestId('results-header')).toContainText('Scan canceled')
       // Taken as it ended: the page starts no scan of its own
       expect(api.calls('startLibraryImportScan-elsewhere')).toHaveLength(1)
@@ -122,7 +123,8 @@ test.describe('Library Import scans shared with other browsers and tabs (API-stu
       await api.stubLibraryImportScanJob(incoming.id, 'elsewhere', {
         startedElsewhere: true,
       })
-      await expect(page.getByText('Another browser is scanning').first()).toBeVisible(jobEnd)
+      await api.jobEvents.idle()
+      await expect(page.getByText('Another browser is scanning').first()).toBeVisible()
       await expect(cancelScanButton(page)).toBeDisabled()
 
       await page.getByTestId('scan-button').click()
@@ -180,8 +182,10 @@ test.describe('Library Import scans shared with other browsers and tabs (API-stu
       // The server's saved results of a folder are those of its last completed scan
       await api.stubLibraryImportSavedResults(incoming.id, [incomingBook], 'savedIncomingScanned')
       scan.finish([incomingBook])
-      await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
-      await expect(secondTab.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+      await api.jobEvents.idle()
+      await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
+      await api.jobEvents.idle()
+      await expect(secondTab.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
       await openHistory(secondTab)
       await expect(historyLines(secondTab)).toHaveCount(1)
       await expect(historyLines(secondTab).first()).toContainText('Finished')
@@ -205,7 +209,8 @@ test.describe('Library Import scans shared with other browsers and tabs (API-stu
         await page.bringToFront()
         await startScan(page, api, name)
         scans[name].finish([...items])
-        await waitForScanStatus(page, 'done', jobEnd)
+        await api.jobEvents.idle()
+        await waitForScanStatus(page, 'done')
       }
       // The server replaced the older scan when the newer one started
       await openHistory(page)
@@ -225,7 +230,8 @@ test.describe('Library Import scans shared with other browsers and tabs (API-stu
       await openLibraryImport(page, api)
       await startScan(page, api, 'scan-a')
       scan.finish([incomingBook])
-      await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+      await api.jobEvents.idle()
+      await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
       const context = page.context()
       await page.close()
 

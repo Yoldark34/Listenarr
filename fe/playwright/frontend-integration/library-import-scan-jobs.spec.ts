@@ -22,7 +22,6 @@ import {
   historyLines,
   incoming,
   incomingBook,
-  jobEnd,
   openHistory,
   openLibraryImport,
   setTabHidden,
@@ -50,7 +49,8 @@ test.describe('Library Import scans on the cog menu and System > Jobs (API-stubb
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     scan.finish([incomingBook])
-    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
 
     await cogButton(page).click()
     await expect(page.getByTestId('notification-library-import-scan')).toContainText('Incoming')
@@ -78,7 +78,8 @@ test.describe('Library Import scans on the cog menu and System > Jobs (API-stubb
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     scan.finish([incomingBook])
-    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
 
     scan.forget()
     await api.gotoSynced(page, '/jobs')
@@ -108,7 +109,8 @@ test.describe('Library Import scans on the cog menu and System > Jobs (API-stubb
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     scan.finish([incomingBook])
-    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible(jobEnd)
+    await api.jobEvents.idle()
+    await expect(page.locator('.import-row', { hasText: 'Found Book' })).toBeVisible()
 
     const cog = page.getByTestId('jobs-menu')
     await cogButton(page).click()
@@ -151,11 +153,10 @@ test.describe('Library Import scans on the cog menu and System > Jobs (API-stubb
       lastOfFolder.set(folder.id, scan)
       scan.finish([...items])
       // The tab saw this scan end: the history has it, finished, newest first
-      await expect(historyLines(page)).toHaveCount(++seen, jobEnd)
-      await expect(historyLines(page).first().getByTestId('job-phase')).toHaveText(
-        'Finished',
-        jobEnd,
-      )
+      await api.jobEvents.idle()
+      await expect(historyLines(page)).toHaveCount(++seen)
+      await api.jobEvents.idle()
+      await expect(historyLines(page).first().getByTestId('job-phase')).toHaveText('Finished')
     }
     // The server's saved results of a folder are those of its last completed scan
     await api.stubLibraryImportSavedResults(incoming.id, [incomingBook], 'savedIncomingScanned')
@@ -196,14 +197,14 @@ test.describe('Library Import scans on the cog menu and System > Jobs (API-stubb
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     first.finish([])
-    await expect(page.getByRole('heading', { name: 'All files are in your library' })).toBeVisible(
-      jobEnd,
-    )
+    await api.jobEvents.idle()
+    await expect(page.getByRole('heading', { name: 'All files are in your library' })).toBeVisible()
     // The latest stub answers first: the second click starts the second job
     const second = await api.stubLibraryImportScanJob(incoming.id, 'scan-a2')
     await startScan(page, api, 'scan-a2')
     second.finish([incomingBook])
-    await waitForScanStatus(page, 'done', jobEnd)
+    await api.jobEvents.idle()
+    await waitForScanStatus(page, 'done')
 
     // Asked about when the Jobs page opens
     await api.gotoSynced(page, '/jobs')
@@ -242,9 +243,8 @@ test.describe('Library Import scans on the cog menu and System > Jobs (API-stubb
     await openLibraryImport(page, api)
     await startScan(page, api, 'scan-a')
     first.finish([])
-    await expect(page.getByRole('heading', { name: 'All files are in your library' })).toBeVisible(
-      jobEnd,
-    )
+    await api.jobEvents.idle()
+    await expect(page.getByRole('heading', { name: 'All files are in your library' })).toBeVisible()
     // The user reads the cog: the first scan is read
     await cogButton(page).click()
     await expect(cogButton(page)).toHaveAccessibleName('Jobs')
@@ -255,10 +255,12 @@ test.describe('Library Import scans on the cog menu and System > Jobs (API-stubb
     await setTabHidden(page, true)
     await startScan(page, api, 'scan-a2')
     second.finish([incomingBook])
-    await waitForScanStatus(page, 'done', jobEnd)
+    await api.jobEvents.idle()
+    await waitForScanStatus(page, 'done')
 
     // The older scan is stale (asked about at the start), and only the new scan is unread
-    await expect(cogButton(page)).toHaveAccessibleName('Jobs, 1 unread', jobEnd)
+    await api.jobEvents.idle()
+    await expect(cogButton(page)).toHaveAccessibleName('Jobs, 1 unread')
   })
 
   test('the Jobs and notification menus stay on screen on a narrow phone', async ({

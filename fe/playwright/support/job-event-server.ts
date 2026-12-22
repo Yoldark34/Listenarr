@@ -19,6 +19,7 @@ import type { ApiReply, LibraryImportUnmatchedFile, RecordedRequest } from './ap
 import {
   FAIL_REASON_OF_PAGE,
   commandRefusal,
+  askedIdsOf,
   endedScanReply,
   jobEndedReply,
   jobIdConflictReply,
@@ -37,6 +38,7 @@ import {
   aliasOf,
   isActive,
   jobEventEnvelope,
+  REPLAY_BUFFER_SIZE,
   replayedEvents,
   sameActor,
   unreachableReply,
@@ -68,7 +70,12 @@ export class JobEventServer {
   private readonly scans: Scan[] = []
   private readonly pending: Scan[] = []
   private readonly hubs = new Set<EventPusher>()
-  private readonly buffer: Array<{ eventId: string; envelope: unknown }> = []
+  private readonly buffer: Array<{ eventId: string; envelope: unknown; lost: boolean }> = []
+  /** The events being told to the pages, one after another: the order the controls were called in. */
+  private pushes: Promise<void> = Promise.resolve()
+  /** Commands and queries the server is working on (a request the test holds back on purpose is not). */
+  private working = 0
+  private quiet: Array<() => void> = []
   /** What each folder's saved results say, and the folders whose saved results the server dropped. */
   readonly saved = new Map<
     number,
@@ -86,8 +93,6 @@ export class JobEventServer {
   private frozenListedLatest: string | null | undefined = undefined
   /** How many events a page may miss and still replay them: the limit the server announces. */
   eventReplayLimit = EVENT_REPLAY_LIMIT
-  /** The code the server refuses a replay with (events_unavailable, ...), or null when it replays. */
-  replayRefusedWith: string | null = null
   /** The hubs that are told nothing: their page misses the events (the buffer still holds them). */
   private readonly muted = new Set<EventPusher>()
   /** The commands that reached the server, answered or not (a request to an unreachable one counts). */
@@ -95,7 +100,7 @@ export class JobEventServer {
   /** The ids a cancel or a fail named before any start of them arrived: a start of one is refused as ended. */
   private readonly recordedBeforeStart = new Map<
     string,
-    { status: 'Canceled' | 'Failed'; errorReason: string | null }
+    { status: 'Canceled' | 'Failed'; errorReason: string | null; scanId?: string }
   >()
   /** The page's own browser, as the first command of a page says it. */
   private ownBrowserId: string | null = null
@@ -109,7 +114,55 @@ export class JobEventServer {
 
   /** The events the server has sent so far (the controls send theirs a moment after they are called). */
   get eventCount() {
-    return this.buffer.length
+    return this.count
+  }
+
+  /**
+   * Resolves once the server has nothing going on: no command or query being answered and every event
+   * told to the pages. A test waits for it before it moves a page's clock, so the page's next timer is
+   * armed on what the server did, not on how fast it did it.
+   */
+  async idle(): Promise<void> {
+    for (;;) {
+      const pushes = this.pushes
+      await pushes
+      if (pushes !== this.pushes) continue
+      if (this.working === 0) return
+      await new Promise<void>((resolve) => this.quiet.push(resolve))
+    }
+  }
+
+  /**
+   * The server lost the events of these counts (from, up to but not including `to`), as when its queue
+   * overflowed: a replay that holds one is refused (events_unavailable).
+   */
+  loseEvents(from: number, to = Number.MAX_SAFE_INTEGER) {
+    for (const entry of this.buffer) {
+      const count = Number(entry.eventId.split('-')[1])
+      if (count >= from && count < to) entry.lost = true
+    }
+  }
+
+  // Work on a request: counted until its reply is made
+  private async working_<T>(work: () => Promise<T>): Promise<T> {
+    this.working++
+    try {
+      return await work()
+    } finally {
+      if (--this.working === 0) this.quiet.splice(0).forEach((resolve) => resolve())
+    }
+  }
+
+  // An answer the test holds back on purpose is not work: idle does not wait for it
+  private async held<T>(until: Promise<T> | undefined): Promise<void> {
+    if (!until) return
+    this.working--
+    if (this.working === 0) this.quiet.splice(0).forEach((resolve) => resolve())
+    try {
+      await until
+    } finally {
+      this.working++
+    }
   }
 
   /** The id of the server's latest event. */
@@ -252,9 +305,24 @@ export class JobEventServer {
   private async emit(scan: Scan, triggeredBy: Actor | null, kind: 'changed' | 'complete') {
     scan.eventId = this.nextEventId()
     const envelope = jobEventEnvelope(scan, triggeredBy, this.paths.get(scan.rootFolderId) ?? '')
-    this.buffer.push({ eventId: scan.eventId, envelope })
+    this.buffer.push({ eventId: scan.eventId, envelope, lost: false })
+    // The buffer holds the last events only, as the server's replay buffer does
+    if (this.buffer.length > REPLAY_BUFFER_SIZE) this.buffer.shift()
     const name = kind === 'complete' ? 'UnmatchedScanComplete' : 'UnmatchedScanJobChanged'
-    for (const hub of this.hubs) if (!this.muted.has(hub)) await hub.push(name, envelope)
+    // One after another, in the order the events were made, whatever a page takes to be told: a page
+    // whose socket closed is left out, the others go on
+    const told = this.pushes.then(async () => {
+      for (const hub of this.hubs) {
+        if (this.muted.has(hub)) continue
+        try {
+          await hub.push(name, envelope)
+        } catch {
+          // The page is gone: it is told nothing
+        }
+      }
+    })
+    this.pushes = told
+    await told
   }
 
   // A scan the server just created: the folder's ended scans are replaced, its saved results dropped
@@ -278,7 +346,7 @@ export class JobEventServer {
     return this.scans.find((scan) => scan.id === id || scan.joinedIds.has(id))
   }
 
-  private answer(scan: Scan, extra: Record<string, unknown> = {}) {
+  private answer(scan: Scan, ...extras: Array<Record<string, unknown>>) {
     return {
       jobExternalId: scan.id,
       status: scan.status,
@@ -287,11 +355,15 @@ export class JobEventServer {
       joinedBy: scan.joinedBy,
       acknowledgedBy: scan.acknowledgedBy,
       lastChangeBy: scan.lastChangeBy,
-      ...extra,
+      ...Object.assign({}, ...extras),
     }
   }
 
   async command(request: RecordedRequest): Promise<ApiReply> {
+    return this.working_(() => this.commandInner(request))
+  }
+
+  private async commandInner(request: RecordedRequest): Promise<ApiReply> {
     this.commandsReceived++
     if (this.unreachable) return unreachableReply
     const refusal = commandRefusal(request.body)
@@ -312,7 +384,7 @@ export class JobEventServer {
     if (command === 'cancel') {
       this.note(aliasOf('cancelLibraryImportScan', scan), request, {})
       // The server's work, event included, comes with its answer: a held answer holds both back
-      if (scan.options.holdCancelUntil) await scan.options.holdCancelUntil
+      await this.held(scan.options.holdCancelUntil)
       if (scan.unseenEnd) {
         // The scan had completed just before: the cancel changes nothing, and the end is told now
         Object.assign(scan, { status: 'Completed', items: scan.unseenEnd.items })
@@ -339,6 +411,17 @@ export class JobEventServer {
             message: 'Only a browser that started or joined this scan can fail it.',
           },
         }
+      if (isActive(scan.status) && scan.id !== id) {
+        // An id a joining start led to: the tab gives up its own start, not the scan others share. The id
+        // is recorded as Failed naming the scan, which runs on, and no event is sent (rev 26)
+        scan.joinedIds.delete(id)
+        this.recordedBeforeStart.set(id, {
+          status: 'Failed',
+          errorReason: payload.reason ?? null,
+          scanId: scan.id,
+        })
+        return { body: this.answer(scan, askedIdsOf(id, scan.id), { status: 'Failed' }) }
+      }
       if (isActive(scan.status)) {
         Object.assign(scan, { status: 'Failed', errorReason: payload.reason })
         scan.lastChangeBy = actor
@@ -420,7 +503,7 @@ export class JobEventServer {
     } else {
       // Canceled or failed before its start arrived: that stands, nothing is started
       const recorded = this.recordedBeforeStart.get(sent)
-      if (recorded) return jobEndedReply(sent, recorded)
+      if (recorded) return jobEndedReply(sent, { ...recorded, id: recorded.scanId })
       // The scan of the folder another browser started: the start joins it
       const joined = this.scans.find(
         (scan) =>
@@ -519,16 +602,23 @@ export class JobEventServer {
     if (query === 'folderResults') return this.folderResults(request, payload.rootFolderId!)
     if (query === 'replay') {
       this.note('replayJobEvents', request, {})
-      if (this.replayRefusedWith)
-        return {
-          statusCode: replayStatusOf(this.replayRefusedWith),
-          body: { code: this.replayRefusedWith, message: 'No replay' },
-        }
       // As the server, from the ids alone: ranges it takes, ids of this boot that exist, and no more events
       // than the limit it announces
-      const code = replayRefusal(payload.ranges, this.boot, this.count - 1, this.eventReplayLimit)
+      const code = replayRefusal(
+        payload.ranges,
+        this.boot,
+        this.count - 1,
+        this.eventReplayLimit,
+        this.count - this.buffer.length,
+      )
       if (code) return { statusCode: replayStatusOf(code), body: { code, message: 'No replay' } }
-      return { body: replayedEvents(this.buffer, payload.ranges ?? []) }
+      const replayed = replayedEvents(this.buffer, payload.ranges ?? [])
+      if (replayed.lost)
+        return {
+          statusCode: replayStatusOf('events_unavailable'),
+          body: { code: 'events_unavailable', message: 'No replay' },
+        }
+      return { body: { events: replayed.events } }
     }
     return { statusCode: 400, body: { code: 'unknown_query' } }
   }
@@ -570,12 +660,26 @@ export class JobEventServer {
 
   private results(request: RecordedRequest, id: string): ApiReply {
     const scan = this.scanOf(id)
-    if (!scan) return { statusCode: 404, body: { code: 'job_not_found' } }
+    if (!scan) {
+      // The record of an id that gave up before its scan started, or gave up its joined scan
+      const record = this.recordedBeforeStart.get(id)
+      if (!record) return { statusCode: 404, body: { code: 'job_not_found' } }
+      return {
+        body: {
+          ...askedIdsOf(id, record.scanId ?? id),
+          status: record.status,
+          errorReason: record.errorReason,
+          items: [],
+        },
+      }
+    }
     this.note(aliasOf('getLibraryImportScanResults', scan), request, {})
+    const asked = askedIdsOf(id, scan.id)
     if (scan.status === 'Replaced' || scan.status === 'Expired')
-      return { body: { status: scan.status, replacedBy: scan.replacedBy, items: [] } }
+      return { body: { ...asked, status: scan.status, replacedBy: scan.replacedBy, items: [] } }
     return {
       body: {
+        ...asked,
         status: scan.status,
         error: scan.error ?? null,
         errorReason: scan.status === 'Failed' ? (scan.errorReason ?? DEFAULT_FAILURE_REASON) : null,

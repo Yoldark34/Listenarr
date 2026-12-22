@@ -26,10 +26,10 @@ import {
   pauseClock,
   stubScanFolders,
   toast,
+  REVEAL_MS,
+  goInApp,
 } from './support/library-import-scan-helpers.js'
 
-// The reveal of the results area: its line stays readable for 300 ms, then fades over 200 ms
-const REVEAL_MS = 500
 // Coming back to the page it stays 1.5 s (returnHoldMs), then fades over 200 ms
 const RETURN_REVEAL_MS = 1700
 const WAIT = 'Wait: the results are being updated'
@@ -63,9 +63,6 @@ async function anotherBrowserFinished(page: Page, api: ApiStubs) {
     new Date().toISOString(),
   )
 }
-// The server may be slow: what the page asked while the user was away is waited for by what it
-// answered, not by time
-const SLOW_SERVER = { timeout: 30_000 }
 // A query of the job event service for a folder's saved results
 const asksFolderResults = (request: Request) =>
   request.url().endsWith('/job-events/queries') &&
@@ -74,38 +71,25 @@ const asksFolderResults = (request: Request) =>
 const askServerAgain = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
 
+// The page's own store holds the rows of the newer scan: what it asked the server while the user was
+// away has been answered and handled (read from the store the app runs, which the dev server serves once)
+const holdsNewerRows = (page: Page) =>
+  page.evaluate(async () => {
+    const storePath = '/src/stores/libraryImport.ts'
+    const { useLibraryImportStore } = (await import(/* @vite-ignore */ storePath)) as {
+      useLibraryImportStore: () => { itemList: Array<{ fullPath: string }> }
+    }
+    return useLibraryImportStore().itemList.some((item) => item.fullPath.includes('Newer Book'))
+  })
+
 // The page, away from Library Import, is asked to look again: it asks the server for the folder,
-// finds a newer scan, and loads the folder's new results. How many questions that takes depends on
-// the timing (a question asked while another is open is asked again once it is answered), so what is
-// waited for is the end of them: at least the two, none still open, and none new asked since.
-// Returning before they have been handled would play the change in front of the user (the short
-// reveal), not as a return
+// finds a newer scan, and loads the folder's new results. It is waited for by what the page ends with
+// (the newer rows in its store), not by how many questions that took or for how long: returning
+// before they have been handled would play the change in front of the user (the short reveal), not as
+// a return
 async function askAwayAndWaitForTheAnswers(page: Page) {
-  const MIN_QUESTIONS = 2
-  const isFolderResults = (request: Request) => asksFolderResults(request)
-  let asked = 0
-  let open = 0
-  const onRequest = (request: Request) => {
-    if (!isFolderResults(request)) return
-    asked++
-    open++
-  }
-  const onEnd = (request: Request) => {
-    if (isFolderResults(request)) open--
-  }
-  page.on('request', onRequest)
-  page.on('requestfinished', onEnd)
-  page.on('requestfailed', onEnd)
   await askServerAgain(page)
-  await expect.poll(() => asked >= MIN_QUESTIONS && open === 0, SLOW_SERVER).toBe(true)
-  // Their handling, in the page, may ask once more: it is seen here before going on
-  const askedBefore = asked
-  await page.evaluate(() => undefined)
-  await page.evaluate(() => undefined)
-  await expect.poll(() => open === 0 && asked === askedBefore, SLOW_SERVER).toBe(true)
-  page.off('request', onRequest)
-  page.off('requestfinished', onEnd)
-  page.off('requestfailed', onEnd)
+  await expect.poll(() => holdsNewerRows(page)).toBe(true)
 }
 
 test.describe('Library Import results of a scan another browser ran (API-stubbed)', () => {
@@ -166,10 +150,7 @@ test.describe('Library Import results of a scan another browser ran (API-stubbed
     await expect(page.getByText('Found Book', { exact: true })).toBeVisible()
 
     // Away on the Jobs page (the app stays loaded): the results change plainly, nobody sees them
-    await page.evaluate(() => {
-      history.pushState({}, '', '/jobs')
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    })
+    await goInApp(page, '/jobs')
     // Library Import is gone (the address changed at once, the page change takes a moment)
     await expect(page.locator('select.folder-select')).toHaveCount(0)
     await pauseClock(page)
@@ -181,7 +162,7 @@ test.describe('Library Import results of a scan another browser ran (API-stubbed
 
     // The clock stays paused while the page loads the folder again: its timers are what ends the line,
     // and a slow server must not use them up before the line shows
-    await expect(revealLine(page)).toHaveText(NEWER_LINE, SLOW_SERVER)
+    await expect(revealLine(page)).toHaveText(NEWER_LINE)
     await expect(page.getByText('Newer Book', { exact: true })).toBeVisible()
     await expect(toast(page)).toHaveCount(0)
   })
@@ -195,10 +176,7 @@ test.describe('Library Import results of a scan another browser ran (API-stubbed
     await page.clock.install()
     await openLibraryImport(page, api)
     await expect(page.getByText('Found Book', { exact: true })).toBeVisible()
-    await page.evaluate(() => {
-      history.pushState({}, '', '/jobs')
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    })
+    await goInApp(page, '/jobs')
     await expect(page.locator('select.folder-select')).toHaveCount(0)
     await pauseClock(page)
     await anotherBrowserFinished(page, api)
@@ -207,7 +185,7 @@ test.describe('Library Import results of a scan another browser ran (API-stubbed
     await page.goBack()
 
     // The clock stays paused until the line shows, however slow the server is
-    await expect(revealLine(page)).toHaveText(NEWER_LINE, SLOW_SERVER)
+    await expect(revealLine(page)).toHaveText(NEWER_LINE)
     await expect(startMatching(page)).toBeDisabled()
     await expect(page.getByTestId('footer-start-matching-wrap')).toHaveAttribute('title', WAIT)
     await expect(importButton(page)).toBeDisabled()
@@ -233,10 +211,7 @@ test.describe('Library Import results of a scan another browser ran (API-stubbed
     await page.clock.install()
     await openLibraryImport(page, api)
     await expect(page.getByText('Found Book', { exact: true })).toBeVisible()
-    await page.evaluate(() => {
-      history.pushState({}, '', '/jobs')
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    })
+    await goInApp(page, '/jobs')
     await expect(page.locator('select.folder-select')).toHaveCount(0)
     await pauseClock(page)
     await anotherBrowserFinished(page, api)
@@ -250,7 +225,7 @@ test.describe('Library Import results of a scan another browser ran (API-stubbed
     await page.goBack()
     // The page clock runs on while the wheel is up, as a user's time does
     const wheel = page.getByTestId('results-reveal-pending-text')
-    await expect(wheel).toBeVisible(SLOW_SERVER)
+    await expect(wheel).toBeVisible()
     while ((await wheel.count()) > 0) await page.clock.runFor(STEP_MS)
 
     await expect(revealLine(page)).toHaveText(NEWER_LINE)

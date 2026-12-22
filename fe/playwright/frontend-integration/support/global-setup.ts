@@ -6,7 +6,18 @@ import { frontendIntegrationCoverage } from './coverage.js'
 // The routes the specs open. Vite's dev server compiles a module the first time a page asks for it, which
 // takes seconds on a loaded machine (a CI runner too): visiting each route once, before any test, makes the
 // first tests of a run find the server as warm as the last ones
-const WARM_UP_ROUTES = ['/', '/audiobooks?group=books', '/library-import', '/jobs', '/activity']
+const WARM_UP_ROUTES = [
+  '/',
+  '/audiobooks?group=books',
+  '/library-import',
+  '/jobs',
+  '/activity',
+  '/settings',
+  '/wanted',
+  '/add-new',
+  '/downloads',
+  '/audiobooks/1',
+]
 // A page is warm once its module requests are done: no network activity for this long
 const WARM_UP_PAGE_TIMEOUT_MS = 60_000
 
@@ -18,8 +29,13 @@ async function warmUpDevServer(baseURL: string) {
     // The API answered by the same stubs as the tests', so the pages mount and import what they show
     await new ApiStubs(page).stubIntegrationDefaults()
     for (const route of WARM_UP_ROUTES) {
-      await page.goto(route)
-      await page.waitForLoadState('networkidle', { timeout: WARM_UP_PAGE_TIMEOUT_MS })
+      // Warming is a help, not a check: a page that does not settle is said, and the run goes on
+      try {
+        await page.goto(route)
+        await page.waitForLoadState('networkidle', { timeout: WARM_UP_PAGE_TIMEOUT_MS })
+      } catch (problem) {
+        console.warn(`Warm-up: ${route} did not settle: ${String(problem).split('\n')[0]}`)
+      }
     }
   } finally {
     await browser.close()
