@@ -71,6 +71,17 @@ namespace Listenarr.Application.Audiobooks.Jobs
                     // to every browser (the Jobs page asks first)
                     if (status == UnmatchedScanStatus.Failed && !unmatchedScanJob.IsParticipantLocked(origin))
                         throw new UnmatchedScanNotParticipantException(jobExternalId);
+
+                    // A tab that joined the scan gives up on its own start, not on the shared scan: only its id ends,
+                    // recorded Failed and naming the scan, which keeps running for the origin and the other joiners.
+                    // No event: nothing about the scan changed. A cancel under a joined id is the Jobs page's own and
+                    // still stops the scan
+                    if (status == UnmatchedScanStatus.Failed
+                        && unmatchedScanJob.JobExternalId != jobExternalId)
+                    {
+                        EndJoinedId(unmatchedScanJob, jobExternalId, errorReason, origin);
+                        return UnmatchedScanStatus.Failed;
+                    }
                     // The hour of retention starts now, although a scan that can't be interrupted (a
                     // directory listing) may still run past it: the worker's late writes are dropped
                     // (UpdateJob ignores a job the queue no longer has, and one stopped here)
@@ -98,6 +109,26 @@ namespace Listenarr.Application.Audiobooks.Jobs
                 TaskScheduler.Default);
             _logger.LogInformation("Stopped unmatched scan job {JobId} as {Status}", unmatchedScanJob.Id, status);
             return status;
+        }
+
+        // Called under _enqueueGate and the job's lock. The joined id leaves the scan and gets its own record, which names the scan
+        private void EndJoinedId(UnmatchedScanJob unmatchedScanJob, Guid joinedId, string? errorReason, JobEventOrigin? origin)
+        {
+            unmatchedScanJob.RemoveJoinedId(joinedId);
+            _jobIdByJobExternalId.TryRemove(KeyValuePair.Create(joinedId, unmatchedScanJob.Id));
+            _records.Add(
+                joinedId,
+                new UnmatchedScanJobRecord(
+                    UnmatchedScanStatus.Failed,
+                    null,
+                    errorReason,
+                    UtcNow,
+                    UnmatchedScanActors.None with { LastChangeBy = origin },
+                    ScanJobExternalId: unmatchedScanJob.JobExternalId));
+            _logger.LogInformation(
+                "The start {JobExternalId} that joined unmatched scan job {JobId} failed on its own: the scan goes on",
+                joinedId,
+                unmatchedScanJob.Id);
         }
 
         // Called under _enqueueGate. Nothing is announced: there is no job to tell the page about

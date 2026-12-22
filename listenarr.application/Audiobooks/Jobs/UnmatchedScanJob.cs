@@ -117,7 +117,7 @@ namespace Listenarr.Application.Audiobooks.Jobs
         // Set at its creation: it waits behind another scan. Told with the worker's taking it, so a page can
         // say it was "settled automatically" when nobody answered "Queue my scan"
         public bool WaitedBehindAnotherScan { get; init; }
-        // The joined ids a job keeps at most (see JoinedIds): a page joins a scan a few times, so this only stops a
+        // The joiners (joinedBy) and the joined ids a job keeps at most, each (see JoinedIds): a page joins a scan a few times, so this only stops a
         // client from growing the server memory by joining one running scan with endless ids
         internal const int MaxJoinedIds = 100;
 
@@ -142,13 +142,17 @@ namespace Listenarr.Application.Audiobooks.Jobs
             return true;
         }
 
+        // A joining tab gave up on its own start: its id leaves the scan. Called under the job's lock
+        internal void RemoveJoinedId(Guid joinedId) => _joinedIds.Remove(joinedId);
+
         // Called under the job's lock
         internal List<Guid> JoinedIdsLocked() => _joinedIds.ToList();
 
         // True when the origin was not there yet. Called under the job's lock
         internal bool AddJoinedBy(JobEventOrigin joiningOrigin)
         {
-            if (_joinedBy.Contains(joiningOrigin)) return false;
+            // Past the cap the join is still answered, but nothing is added: the origins go to every tab in joinedBy
+            if (_joinedBy.Contains(joiningOrigin) || _joinedBy.Count >= MaxJoinedIds) return false;
             _joinedBy.Add(joiningOrigin);
             return true;
         }

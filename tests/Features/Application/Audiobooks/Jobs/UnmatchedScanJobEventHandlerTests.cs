@@ -400,6 +400,23 @@ namespace Listenarr.Tests.Features.Application.Audiobooks.Jobs
             Assert.NotEqual(latest, harness.Events.LatestEventId(JobEventTypes.UnmatchedScan));
         }
 
+        [Fact]
+        public async Task FailCommand_UnderAJoinedId_AnswersFailed_AndTheJoinedScanKeepsRunning()
+        {
+            var harness = new Harness();
+            var scan = Guid.NewGuid();
+            var joinedId = Guid.NewGuid();
+            await harness.Handler.StartAsync(ImportFolderId, scan, FirstTab, default);
+            await harness.Handler.StartAsync(ImportFolderId, joinedId, OtherBrowser, default);
+            var fail = harness.Handler.Commands.Single(command => command.Name == UnmatchedScanJobEventHandler.FailCommand);
+
+            var answered = await fail.Handle(new JobCommandContext(OtherBrowser), new UnmatchedScanFailCommand(joinedId, "start-unanswered"), default);
+
+            Assert.Equal(UnmatchedScanStatus.Failed, Success<UnmatchedScanStopResponse>(answered).Status);
+            Assert.True(harness.Queue.TryFindJob(scan, out var job));
+            Assert.Equal(UnmatchedScanStatus.Queued, job!.Snapshot().Status);
+        }
+
         private static Task<JobHandlerResult> StartThroughItsDescriptorAsync(Harness harness, Guid jobExternalId, bool resend) =>
             harness.Handler.Commands.Single(command => command.Name == UnmatchedScanJobEventHandler.StartCommand)
                 .Handle(
